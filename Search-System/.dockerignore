@@ -1,0 +1,9 @@
+# Allow only build inputs. Secrets, local data, Git, reports and artifacts stay out.
+**
+!package.json
+!package-lock.json
+!tsconfig.json
+!src/
+!src/**
+!deploy/
+!deploy/docker-start.mjs

@@ -42,6 +42,7 @@ npm run dev
 - [วัดความเร็วและตรวจสิทธิ์](docs/search-performance.md)
 - [ผลวัดรอบปัจจุบัน](docs/search-performance-results.md)
 - [ติดตั้งบนเซิร์ฟเวอร์](docs/server-deployment.md)
+- [Docker สำหรับ API และ rollback](docs/docker-deployment.md)
 - [ส่งต่อให้ระบบสนทนา](docs/integration-handoff.md)
 
 ## ตรวจโค้ด
