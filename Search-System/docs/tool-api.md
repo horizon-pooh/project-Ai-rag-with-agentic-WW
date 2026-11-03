@@ -58,4 +58,4 @@ npm run api:check
 
 เมื่อเปิด product hybrid และรวมอันดับสำเร็จจะคืน `semantic_available: true` หากเวกเตอร์หรือโมเดลไม่พร้อมใช้ keyword และคืน false พร้อมเหตุผล รหัสคำขอสร้างจากเซิร์ฟเวอร์และข้อผิดพลาดไม่ส่ง SQL หรือรหัสผ่านกลับมา
 
-การใช้งานบนเซิร์ฟเวอร์ดู [คู่มือติดตั้ง](server-deployment.md) และ [คู่มือผู้เรียก](integration-handoff.md) OpenAPI ใช้ schema จากตัวตรวจจริง สร้างใหม่ด้วย npm run api:export เมื่อเปลี่ยนสัญญา
+การใช้งานบนเซิร์ฟเวอร์ดู [คู่มือ Docker](docker-deployment.md) และ [คู่มือผู้เรียก](integration-handoff.md) OpenAPI ใช้ schema จากตัวตรวจจริง สร้างใหม่ด้วย npm run api:export เมื่อเปลี่ยนสัญญา

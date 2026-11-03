@@ -1,4 +1,4 @@
-// Keep Docker's fixed binding separate from the existing systemd launcher.
+// Check Docker's fixed binding before the shared API startup gate.
 import { loadServerEnvironment } from "../dist/deployment/server-config.js";
 
 try {

@@ -23,8 +23,7 @@
     "api:configure": "tsx src/scripts/configure-tool-api.ts",
     "api:check": "tsx src/scripts/check-tool-api.ts",
     "embedding:check": "node --import tsx src/scripts/check-embedding-provider.ts",
-    "embedding:serve": "bash scripts/start-embedding-server.sh",
-    "embedding:serve:remote": "bash scripts/start-embedding-remote.sh",
+    "embedding:serve": "bash deploy/compose.sh up -d --no-build --wait --wait-timeout 300 embedding",
     "embedding:tunnel": "bash scripts/tunnel-embedding.sh",
     "db:check-embedding-storage": "node --import tsx src/scripts/check-embedding-storage.ts",
     "db:check-embedding-worker": "node --import tsx src/scripts/check-embedding-worker.ts",
@@ -40,11 +39,10 @@
     "db:inspect-search": "node --import tsx src/scripts/inspect-search-performance.ts",
     "server:configure": "node --import tsx src/scripts/configure-server.ts",
     "server:check": "node dist/scripts/check-server-startup.js",
-    "server:start": "node dist/scripts/start-server-release.js",
-    "server:units": "node dist/scripts/render-server-units.js",
     "release:pack": "bash scripts/package-search-release.sh",
     "api:peer-check": "node dist/scripts/check-peer-api.js",
-    "api:export": "node --import tsx src/scripts/export-tool-openapi.ts"
+    "api:export": "node --import tsx src/scripts/export-tool-openapi.ts",
+    "test:docker": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests/docker -p 'test_*.py'"
   },
   "keywords": [
     "search-engine"

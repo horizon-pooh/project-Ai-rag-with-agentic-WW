@@ -24,7 +24,7 @@ export function validateServerEnvironment(raw:unknown):Record<string,string> {
 }
 export function createServerEnvironment(source:NodeJS.ProcessEnv,host="100.116.20.59") {
  const chosen=Object.fromEntries(SERVER_KEYS.flatMap(k=>source[k]===undefined?[]:[[k,source[k]!]]));
- return validateServerEnvironment({...chosen,NODE_ENV:"production",HOST:host,PORT:"3000",DATA_SOURCE:"postgres",SEARCH_DATABASE_URL:"postgresql://search_api@127.0.0.1:5432/supabase_db_product",SEARCH_API_ENABLED:"true",SEARCH_DATABASE_POOL_MAX:"5",EMBEDDING_BASE_URL:"http://127.0.0.1:8081/v1",SEARCH_PRODUCT_HYBRID_ENABLED:"true",SEARCH_PRODUCT_HYBRID_MODEL_ID:source.SEARCH_PRODUCT_HYBRID_MODEL_ID??"EM0001",SEARCH_CATEGORY_SEMANTIC_ENABLED:"true",SEARCH_CATEGORY_SEMANTIC_MODEL_ID:source.SEARCH_CATEGORY_SEMANTIC_MODEL_ID??"EM0001",SEARCH_CATEGORY_SEMANTIC_AUTO_SELECT:"false"});
+ return validateServerEnvironment({...chosen,NODE_ENV:"production",HOST:host,PORT:"3100",DATA_SOURCE:"postgres",SEARCH_DATABASE_URL:"postgresql://search_api@127.0.0.1:5432/supabase_db_product",SEARCH_API_ENABLED:"true",SEARCH_DATABASE_POOL_MAX:"5",EMBEDDING_BASE_URL:"http://127.0.0.1:8081/v1",SEARCH_PRODUCT_HYBRID_ENABLED:"true",SEARCH_PRODUCT_HYBRID_MODEL_ID:source.SEARCH_PRODUCT_HYBRID_MODEL_ID??"EM0001",SEARCH_CATEGORY_SEMANTIC_ENABLED:"true",SEARCH_CATEGORY_SEMANTIC_MODEL_ID:source.SEARCH_CATEGORY_SEMANTIC_MODEL_ID??"EM0001",SEARCH_CATEGORY_SEMANTIC_AUTO_SELECT:"false"});
 }
 export async function loadServerEnvironment(path:string) {
  const info=await lstat(path);if(!info.isFile()||info.size>65536||(info.mode&0o077)!==0||(process.getuid&&info.uid!==process.getuid()))throw new Error("Require own private configuration file");

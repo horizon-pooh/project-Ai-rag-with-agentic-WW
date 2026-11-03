@@ -2,7 +2,7 @@
 
 ระบบสนทนาส่งความต้องการเป็น JSON → API ตรวจคำขอ → SQL เลือกหมวดและตัวกรอง → ค้น published products และจัดอันดับ → คืนข้อเท็จจริงพร้อมเหตุผลให้ AI ตอบลูกค้า
 
-ใช้ `POST /api/search` และ `GET /api/products/:article_id` ผ่าน Tailscale ที่ `http://100.116.20.59:3000` เมื่อผู้ดูแลติดตั้งแล้ว ผู้เรียกใช้ Bearer token ไม่ได้รับรหัสฐานข้อมูล URL นี้ยังไม่ถือว่าเปิดใช้งานจนทดสอบจากเครื่องผู้เรียกผ่าน
+ใช้ `POST /api/search` และ `GET /api/products/:article_id` ผ่าน Tailscale ที่ `http://100.116.20.59:3100` เมื่อผู้ดูแลติดตั้งแล้ว ผู้เรียกใช้ Bearer token ไม่ได้รับรหัสฐานข้อมูล URL นี้ยังไม่ถือว่าเปิดใช้งานจนทดสอบจากเครื่องผู้เรียกผ่าน
 
 ## รูปแบบคำขอ
 
@@ -36,7 +36,7 @@ OR ระหว่างหมวด/แบรนด์ AND ระหว่า�
 คัดลอก .env.peer.example เป็น .env.peer.local แล้วใส่เฉพาะ caller token ผ่านช่องทางส่วนตัว ในสำเนาโปรเจกต์ที่ build แล้ว:
 
 ```bash
-node --env-file=.env.peer.local dist/scripts/check-peer-api.js --url http://100.116.20.59:3000
+node --env-file=.env.peer.local dist/scripts/check-peer-api.js --url http://100.116.20.59:3100
 ```
 
 ต้องได้ peer_integration_ready ตรวจค้น รายละเอียด draft identity lock และ JSON ผิดด้วย token ที่ถูกต้อง การผ่าน /health อย่างเดียวไม่พอ ผู้เรียกไม่ต้องตั้ง DATA_SOURCE หรือ SEARCH_DATABASE_PASSWORD

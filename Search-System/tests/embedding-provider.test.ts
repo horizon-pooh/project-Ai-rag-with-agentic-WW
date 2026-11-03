@@ -3,7 +3,6 @@ import {test} from "node:test";
 import {mkdtemp,writeFile,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join,resolve} from "node:path";
-import {existsSync} from "node:fs";
 import {execFileSync} from "node:child_process";
 import {createLlamaEmbeddingProvider,type EmbeddingRuntime} from "../src/embeddings/llama-embedding.provider.js";
 import {EmbeddingError,type EmbeddingProfile,type EmbeddingBounds} from "../src/embeddings/embedding.types.js";
@@ -236,24 +235,4 @@ test("usage mismatch cannot hide token truncation",async()=>{
 });
 test("v1 vectors must already have server L2 normalization",async()=>{
  const h=harness([response(success([[1,2,3]]))]);await assert.rejects(()=>h.provider.embed({texts:["a"],purpose:"document"}),failure("invalid_response",1));
-});
-test("launch command is inspectable without starting/restarting a GPU process",async()=>{
- const directory=await mkdtemp(join(tmpdir(),"llama-launch-"));
- try{
-  const sentinel=join(directory,"do-not-create");
-  const out=execFileSync("bash",[resolve("scripts/start-embedding-server.sh")],{encoding:"utf8",env:{...process.env,LLAMA_START_DRY_RUN:"1",LLAMA_SERVER_BIN:"/fake/llama-server",LLAMA_MODEL_FILE:"/models/$(touch "+sentinel+") name.gguf"}});
-  assert.match(out,/--pooling last/);assert.match(out,/--host 127\.0\.0\.1/);assert.match(out,/--port 8081/);assert.match(out,/--device Vulkan0/);assert.match(out,/-ngl 99/);assert.match(out,/-c 2048/);assert.equal(existsSync(sentinel),false);
- }finally{await rm(directory,{recursive:true,force:true});}
-});
-
-test("occupied server port preserves existing process without launching another model",async()=>{
- const dir=await mkdtemp(join(tmpdir(),"llama-existing-"));
- try{
-  const marker=join(dir,"launched"),model=join(dir,"model.gguf"),binary=join(dir,"llama-server");
-  await writeFile(join(dir,"uname"),"#!/bin/sh\necho Linux\n",{mode:0o755});
-  await writeFile(join(dir,"ss"),"#!/bin/sh\necho 'LISTEN 0 4096 127.0.0.1:8081'\n",{mode:0o755});
-  await writeFile(binary,"#!/bin/sh\ntouch '"+marker+"'\n",{mode:0o755});await writeFile(model,"");
-  const out=execFileSync("bash",[resolve("scripts/start-embedding-server.sh")],{encoding:"utf8",env:{...process.env,PATH:dir+":"+process.env.PATH,LLAMA_START_DRY_RUN:"0",LLAMA_SERVER_BIN:binary,LLAMA_MODEL_FILE:model}});
-  assert.match(out,/already bound/);assert.equal(existsSync(marker),false);
- }finally{await rm(dir,{recursive:true,force:true});}
 });

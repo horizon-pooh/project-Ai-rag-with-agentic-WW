@@ -1,147 +1,234 @@
-# Docker สำหรับ Search API บน BPLUTONIX
+# Docker Compose บน BPLUTONIX
 
-คู่มือนี้เป็นขั้นตอนให้ผู้ดูแลรันภายหลังได้รับอนุญาตให้ deploy เท่านั้น การเพิ่มไฟล์ชุดนี้ไม่สั่ง SSH, deploy, push หรือหยุด/restart production
+รัน Node 24 API และ Qwen3 embedding เป็นสอง containers ใน Compose project `search-system` เดียวกัน PostgreSQL ยังคงเป็นบริการเดิมบน Ubuntu ไม่ย้ายฐาน ไม่รัน migration/backfill และไม่แตะ Grafana ที่พอร์ต 3000
 
-## ขอบเขตและข้อกำหนด
+| บริการ | Endpoint | การจัดการ |
+| --- | --- | --- |
+| API | `100.116.20.59:3100` ผ่าน Tailscale | Compose `api` |
+| Qwen3 embedding | `127.0.0.1:8081/v1` | Compose `embedding` |
+| PostgreSQL | `127.0.0.1:5432` | บน host เดิม |
 
-- Docker รันเฉพาะ Node 24 API ไม่รัน migration, backfill, PostgreSQL หรือโมเดล
-- ใช้ Docker Engine บน Ubuntu และ Compose v2 ซึ่งรองรับ `bind.create_host_path: false` กับ `up --wait` ใช้ rootful Docker โดยไม่มี user namespace remapping เพื่อให้ UID ของไฟล์ bind mount ตรงกัน หากใช้ rootless/userns ต้องตรวจ mapping ก่อน ไม่ลดสิทธิ์ไฟล์เป็น 644 เพื่อแก้ปัญหา
-- `network_mode: host` ทำให้ `127.0.0.1:5432` และ `127.0.0.1:8081/v1` เป็นบริการเดิมบน Ubuntu ไม่ใช้ bridge, `ports` หรือ `host.docker.internal` ไม่เปิดฐานหรือโมเดลออก LAN
-- API ฟังเฉพาะ `100.116.20.59:3100` ผ่าน Tailscale ตัวเริ่ม Docker ปฏิเสธ config ที่ใช้ host/port อื่น พอร์ต 3000 เป็นของ Grafana ห้ามหยุดหรือแก้ monitoring stack
-- `restart: "no"` ต้องเปิด API เองหลัง reboot ห้ามเพิ่มระบบภายนอกที่สั่ง Compose อัตโนมัติ โมเดลยังจัดการด้วยวิธีเดิม
-- Config JSON อยู่นอก Git/image bind mount แบบ read-only; root filesystem เป็น read-only และรันด้วย UID/GID เจ้าของ config ที่ไม่ใช่ root ไม่มี Docker socket หรือ volume ข้อมูลฐาน
+ทั้งสอง container ใช้ host networking, non-root UID/GID ของเจ้าของ config, root filesystem แบบ read-only และ `restart: "no"` หลัง reboot ต้องเปิดเอง API รอ embedding healthy ก่อนเริ่ม และยังใช้ startup gate/profile/fallback เดิม ไม่ restart embedding เมื่อ restart เฉพาะ API
 
-ใช้ launcher และ startup gate เดิม: ตรวจ config/สิทธิ์บัญชีฐาน/profile และลอง embedding หนึ่งครั้งก่อนเปิด HTTP ไม่เขียนฐาน ไม่เปลี่ยน ranking หรือ API เมื่อโมเดลเสียหลังเริ่มแล้วให้ใช้ fallback เดิม Healthcheck ตรวจเฉพาะ HTTP liveness ไม่ได้พิสูจน์ความพร้อมฐาน/โมเดลตลอดเวลา และ unhealthy จะไม่ restart เอง
+## สิ่งที่ยืนยันแล้วและข้อจำกัด
 
-## 1. เตรียม image โดยไม่แตะบริการ
+ข้อมูลที่ผู้ดูแลส่งจากเซิร์ฟเวอร์: Linux x86_64, NVIDIA GeForce GTX 1060 3GB, driver `nvidia`, `/dev/dri/card1`, `/dev/dri/renderD128`; llama.cpp `0.7.0-dev`, build 11753, commit `d8d92973c8c21bb4dd5d592f0fec26fe2cd1e654` และ working tree ไม่มีการแก้ค้าง
 
-บนเครื่อง build ที่มี Docker เข้า checkout revision ที่ต้องการ แล้วเข้า `Search-System`:
+Dockerfile embedding pin source revision นี้ เก็บ history เพื่อให้ build number ถูกต้อง และใช้ Vulkan เดิม (`Vulkan0`, GPU layers 99, context 2048, pooling last, L2 normalization) ไม่ย้ายไป CUDA ไม่ใช้ floating llama.cpp image และไม่ปลอม runtime version เพื่อให้ผ่าน profile
+
+ต้องมี rootful Docker Engine + Compose ที่รองรับ GPU reservations/`up --wait` และ **NVIDIA Container Toolkit** ที่ตั้งค่าใช้งานแล้ว โดยไม่ใช้ userns remapping ค่า driver libraries ต้องมาจาก host ผ่าน toolkit ด้วย `NVIDIA_DRIVER_CAPABILITIES=graphics,utility` ไม่ติดตั้ง NVIDIA kernel driver ใน image ไม่เปิด `privileged` หรือ mount Docker socket
+
+หากยังไม่มี toolkit ให้หยุดก่อน cutover และเตรียมแยกตาม [คู่มือ NVIDIA](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) การติดตั้ง/เปลี่ยน runtime อาจต้อง restart Docker daemon ซึ่งกระทบ Grafana และ containers อื่น ต้องวางช่วงบำรุงรักษาแยก ห้าม restart daemon เป็นส่วนหนึ่งของขั้นตอนด้านล่าง ดู [GPU reservations ของ Compose](https://docs.docker.com/compose/how-tos/gpu-support/) และ [driver capabilities ของ NVIDIA](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/docker-specialized.html)
+
+หาก GPU/revision/profile ต่างจากที่ระบุ ให้ตรวจ implementation ใหม่ก่อน ไม่เปลี่ยน model ID/hash หรือ backfill ฐานเพื่อให้ deployment ผ่าน ทั้ง GPU runtime และ image build ยังต้องตรวจบน Ubuntu จริง; unit tests บน Mac ไม่ยืนยันสองส่วนนี้
+
+## 1. ส่ง release ที่ commit แล้วจาก Mac
+
+หลัง typecheck/build/tests ผ่านและ commit แล้ว รันใน `Search-System`:
 
 ```bash
-node --version                    # 24.x สำหรับตรวจโค้ดนอก image
-npm ci
-npm run typecheck
-npm run build
-npm test
+npm run release:pack
 task_revision="$(git rev-parse HEAD)"
-export SEARCH_API_IMAGE="search-system-api:$task_revision"
-docker build --pull --target runtime -t "$SEARCH_API_IMAGE" .
-docker run --rm --network none --entrypoint node "$SEARCH_API_IMAGE" --version
+ssh antonius@100.116.20.59 'umask 077; mkdir -p ~/search-tool/incoming'
+scp "deploy-private/releases/$task_revision.tar.gz" \
+    "deploy-private/releases/$task_revision.tar.gz.sha256" \
+    antonius@100.116.20.59:~/search-tool/incoming/
+printf '%s\n' "$task_revision"
 ```
 
-Dockerfile แยก build/production dependencies ใช้ lockfile และ `npm ci --omit=dev` ใน runtime ไม่คัดลอก `.env`, config, reports, tests หรือ node_modules ของเครื่องเข้า build context (`.dockerignore` ใช้ allowlist) ตัว image มีเฉพาะ dist, production dependencies และตัวเริ่ม Docker ไม่มี tsx/TypeScript compiler
+ไม่ต้อง push เพื่อส่ง archive นี้ แพ็กเฉพาะ commit ไม่รวม secrets, dist, node_modules หรือ reports เก็บ revision 40 ตัวสำหรับขั้นตอนถัดไป
 
-เก็บ tag/image เดิมไว้สำหรับ rollback และบันทึก image ID จาก `docker image inspect --format '{{.Id}}' "$SEARCH_API_IMAGE"` Node base tag จะรับ patch ใหม่เมื่อ build ด้วย `--pull`; เก็บ image ที่ทดสอบแล้วไว้เพราะ rebuild commit เดิมอาจได้ base/dependencies ต่างกัน ไม่ใช้ `latest` สำหรับ release หาก build คนละเครื่องให้ระบุ `--platform linux/amd64` หรือ `linux/arm64` ให้ตรงกับ `uname -m` บน Ubuntu แล้วส่ง image ด้วย registry หรือ save/load ตามช่องทางที่ผู้ดูแลอนุมัติ การส่งหรือ build บน BPLUTONIX ยังเป็นขั้นตอน deploy ที่ต้องได้รับอนุญาต
+## 2. ตรวจ Ubuntu และแตก source แยกจากของเดิม
 
-## 2. ตรวจ Ubuntu และ config ภายนอก
-
-คำสั่งในส่วนที่เหลือใช้ Bash บน Ubuntu ใน `Search-System` ของ revision ที่จะ deploy ใช้ `sudo docker` หากบัญชียังไม่มีสิทธิ์ Docker (ห้ามเปลี่ยนสิทธิ์ socket ให้ทุกคนใช้) สำหรับคำสั่ง Compose ที่ใช้ตัวแปร export ให้ใช้ `sudo --preserve-env=SEARCH_API_IMAGE,SEARCH_API_CONFIG,SEARCH_API_UID,SEARCH_API_GID docker compose ...` เพื่อไม่ให้ sudo ล้างค่าที่จำเป็น ตรวจสิ่งต่อไปนี้ก่อนโดยไม่หยุด service:
+ใช้ Bash ด้วยบัญชี `antonius` บน BPLUTONIX ไม่มีคำสั่งใดในส่วนนี้สั่งหยุดบริการ:
 
 ```bash
-uname -srm
-docker version
-docker compose version
+sudo docker version
+sudo docker compose version
+sudo docker info --format '{{json .Runtimes}}'
+sudo docker info --format '{{json .SecurityOptions}}'
+nvidia-smi --query-gpu=uuid,name,driver_version --format=csv,noheader
+nvidia-container-cli --version
+ls -l /dev/dri/card1 /dev/dri/renderD128
 ip -4 addr show tailscale0
-ss -ltnp '( sport = :3100 or sport = :3000 or sport = :5432 or sport = :8081 )'
-systemctl --user status search-tool-api.service --no-pager
-systemctl --user is-enabled search-tool-api.service
-readlink -f "$HOME/search-tool/current"
+sudo ss -ltnp '( sport = :3100 or sport = :8081 or sport = :5432 or sport = :3000 )'
 ```
 
-บันทึกสถานะ active/enabled เดิมและ path ของ current สำหรับ rollback ไม่เปลี่ยน symlink current/previous หรือไฟล์ unit ในงาน Docker นี้ ยืนยัน Tailscale มี `100.116.20.59` ฐาน/โมเดลยังฟัง loopback และระบุผู้ครอบครอง 3100 ถ้าเป็นโปรแกรมอื่นให้หยุดขั้นตอน ไม่หยุดโปรแกรมนั้นเพื่อยึดพอร์ต
-
-ใช้ config production เดิม `~/search-tool/config/api.json` เป็นแหล่งอ้างอิง เก็บสำเนาแยกชื่อ `~/search-tool/config/api.docker.json` ด้วยสิทธิ์ 600 และเจ้าของบัญชีเดิมใน directory 700 ไม่ส่ง config เข้า Git, chat หรือ log ไม่พิมพ์ไฟล์ทั้งไฟล์ ตัวอ่าน config เดิมตรวจ UID ของไฟล์ต้องตรงกับ process และไม่รับ group/world permissions
-
-**ข้อแตกต่างจาก repo เดิม:** `npm run server:configure` สร้าง `PORT="3000"` และคู่มือ systemd เก่าบางส่วนใช้ 3000 ห้ามนำมาใช้กับ Docker โดยตรง ให้ตั้งเฉพาะสำเนา Docker เป็น `HOST="100.116.20.59"`, `PORT="3100"` โดยคง token, password, profile/hash/model ID และค่าค้นหาอื่นของ production เดิมไว้ ไม่สร้าง config จากค่าตัวอย่างหรือเปิดฐานด้วย role ผู้ดูแล
-
-เมื่อยังไม่มีสำเนา Docker คำสั่งนี้สร้างไฟล์ใหม่โดยไม่เขียนทับไฟล์เดิมและไม่พิมพ์ secret:
+ต้องมี `nvidia` runtime/toolkit, GPU ที่ตรง, Tailscale IP `100.116.20.59`, ฐานฟัง loopback และต้องทราบว่าใครใช้ 8081/3100 ถ้าข้อใดไม่ตรงให้หยุด ไม่อัปเดต driver หรือ kill process เพื่อข้ามปัญหา
 
 ```bash
-python3 - <<'PY'
-import json, os
-from pathlib import Path
-source = Path.home() / 'search-tool/config/api.json'
-target = source.with_name('api.docker.json')
-config = json.loads(source.read_text())
-config.update(HOST='100.116.20.59', PORT='3100')
-fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-with os.fdopen(fd, 'w') as output:
-    json.dump(config, output)
-    output.write('\n')
-PY
+read -r -p 'Revision 40 ตัวจาก Mac: ' task_revision
+[[ "$task_revision" =~ ^[0-9a-f]{40}$ ]] || { echo 'Invalid revision'; exit 1; }
+cd "$HOME/search-tool/incoming"
+sha256sum -c "$task_revision.tar.gz.sha256"
 ```
 
-หากมีสำเนาอยู่แล้วให้ทบทวนแยก ห้ามเขียนทับอัตโนมัติ หากแก้ config ภายหลังด้วยการ replace ไฟล์ให้ recreate container เพื่อรับ inode ใหม่ ไม่ใช้ restart อย่างเดียว
-
-กำหนดตัวแปรเหล่านี้ใน shell ทุกครั้ง ไม่มี secrets อยู่ในตัวแปร Compose:
+ต้องได้ `OK` แล้วจึงแตกใน directory ใหม่ ถ้ามี directory อยู่แล้วให้หยุดทบทวน ไม่แตกทับ:
 
 ```bash
-export SEARCH_API_IMAGE="search-system-api:<revision ที่ build และทดสอบแล้ว>"
-export SEARCH_API_CONFIG="$HOME/search-tool/config/api.docker.json"
-export SEARCH_API_UID="$(stat -c %u "$SEARCH_API_CONFIG")"
-export SEARCH_API_GID="$(stat -c %g "$SEARCH_API_CONFIG")"
-test "$SEARCH_API_UID" -ne 0
-stat -c '%a %u:%g' "$SEARCH_API_CONFIG"   # ต้องเป็น 600 และ UID/GID ตรงกับค่าข้างบน
-docker compose config --quiet
-docker compose run --rm --no-deps --entrypoint node api dist/scripts/check-server-startup.js
+mkdir -p "$HOME/search-tool/docker-releases"
+mkdir -m 700 "$HOME/search-tool/docker-releases/$task_revision"
+tar -xzf "$task_revision.tar.gz" -C "$HOME/search-tool/docker-releases/$task_revision"
+cd "$HOME/search-tool/docker-releases/$task_revision/Search-System"
 ```
 
-ต้องได้ `server_startup_ready` ก่อน cutover คำสั่ง run นี้ใช้ฐาน/โมเดลจริงแบบอ่านอย่างเดียวและลอง embedding หนึ่งครั้ง แต่ไม่เปิด API จึงรันคู่กับ API เดิมได้หลังได้รับอนุญาต หากต้องใช้ API key สำหรับ health ของโมเดล ให้ใช้ startup check นี้แทน curl ที่ไม่ได้ส่ง key ไม่เปิด embedding service ซ้ำ ไม่ใช้ smoke test ปลอมแทนผลจาก production
+ไม่เปลี่ยน `~/search-tool/current` หรือ release เดิมที่ launcher systemd ยังใช้
 
-## 3. Cutover เฉพาะ API เมื่ออนุมัติ deploy แล้ว
+## 3. Config และ GPU mapping ภายนอก
 
-ทำส่วนนี้เมื่อ config/startup gate ผ่านและมี rollback พร้อมเท่านั้น การ disable API unit ป้องกัน API เดิมกลับมาแย่งพอร์ตตอน reboot ไม่ disable โมเดลหรือ Grafana:
+ใช้ `~/search-tool/config/api.docker.json` เดิมจาก API-only Docker ซึ่งต้องเป็นเจ้าของบัญชีนี้และสิทธิ์ 600 ใน directory 700 คง token, password, model ID, profile/prefix และ checksum เดิมทั้งหมด ต้องมี HOST `100.116.20.59`, PORT `3100`, DB `127.0.0.1:5432` และ embedding `http://127.0.0.1:8081/v1`
+
+กรณีติดตั้งครั้งแรกสร้าง config ด้วย `npm run server:configure` จากไฟล์ส่วนตัวเดิมในสำเนาที่ติดตั้ง dev dependencies; จะได้ `deploy-private/api.json` ที่ PORT 3100 ส่งไฟล์นี้ผ่านช่องทางส่วนตัวและติดตั้งเป็น `api.docker.json` สิทธิ์ 600 โดยไม่เขียนทับไฟล์ที่มีอยู่ ไม่ใส่ secrets ลง Compose/env metadata/image และไม่ใช้ role ผู้ดูแลฐานเป็น runtime
+
+เลือก UUID ของ GTX 1060 จาก `nvidia-smi` แล้วรัน helper (ไม่ใช้ sudo):
 
 ```bash
-systemctl --user disable --now search-tool-api.service
-ss -ltnp '( sport = :3100 )'        # ต้องไม่มี listener ก่อนเริ่ม container
-docker compose up -d --no-build --wait --wait-timeout 150 api
-docker compose ps
-docker compose logs --tail 50 api
+read -r -p 'GPU UUID จาก nvidia-smi (GPU-...): ' task_gpu_uuid
+python3 deploy/configure-docker.py \
+  --revision "$task_revision" \
+  --gpu-uuid "$task_gpu_uuid"
+```
+
+ต้องใช้ Python 3.11+ Helper ตรวจเจ้าของ/สิทธิ์ config, profile, SHA256 ของ GGUF, GPU UUID และว่า DRM card/render node ตรงกับ PCI bus ของ GPU ที่เลือก ก่อนสร้าง `~/search-tool/config/docker-stack.env` แบบ 600 **ไฟล์ใหม่เท่านั้น** ไม่แก้ config หรือบริการ ถ้าพาธโมเดลต่างใช้ `--model /absolute/path/...gguf`; ถ้า DRM node เปลี่ยนใช้ `--card-device`/`--render-device` ตามที่ตรวจจริง ไม่ตั้ง permission เป็น 666
+
+ไฟล์ metadata ใหม่นี้แยกจาก `docker-compose.env` ของ API-only เพื่อให้ rollback ใช้ของเดิมได้ รุ่นถัดไปใช้ `--output` ชื่อใหม่และกำหนด `SEARCH_COMPOSE_ENV` แยกตาม release ห้ามเขียนทับค่าที่กำลังใช้งานโดยอัตโนมัติ
+
+```bash
+dc() { bash deploy/compose.sh "$@"; }
+dc config --quiet
+dc build --pull
+```
+
+Build API และ embedding ขณะของเดิมยังรันได้ การ compile Vulkan ใช้ CPU/RAM และอาจใช้เวลาหลายนาที จัดทรัพยากรกับโหลดจริงก่อน ไม่สรุปว่า build ผ่านจนคำสั่งจบโดยไม่มี error
+
+## 4. Preflight ก่อนหยุดของเดิม
+
+```bash
+dc run --rm --no-deps --entrypoint node api --version
+dc run --rm --no-deps embedding --check
+dc run --rm --no-deps --entrypoint node api dist/scripts/check-server-startup.js
+```
+
+ต้องได้ Node 24, `embedding_container_ready` และ `server_startup_ready` ตามลำดับ `--check` ตรวจ SHA/runtime และ `--list-devices` แต่ไม่โหลดโมเดลหรือเปิดพอร์ต จึงไม่เปิดโมเดลซ้อนของเดิม หาก toolkit/Vulkan ใช้งานไม่ได้ให้หยุดขั้นตอน โดยคง systemd embedding เดิมไว้
+
+โมเดลใน container mount ที่ `/models/Qwen3-Embedding-0.6B-Q8_0.gguf` แต่ใช้ `--alias` เท่ากับ `EMBEDDING_MODEL` เดิม เพื่อคง model identity ที่ provider ตรวจ ไม่แก้ profile/hash ในฐาน หากมี optional API key จะอ่านจาก config และสร้างไฟล์ 600 ใน tmpfs ส่วนตัว ไม่ส่ง key ใน argv หรือ Compose environment
+
+## 5. สำรองแล้วสลับเฉพาะเมื่อได้รับอนุญาต deploy
+
+ขั้นตอนนี้สำหรับสถานะที่ API เดิมอยู่ใน Docker release `3b8e819` และ embedding อยู่ใน `search-embedding.service` หากต่างออกไปต้องปรับ rollback ให้ตรงก่อน สำรอง unit ที่ใช้งานจริงและเก็บ host binary/GGUF/source เดิมไว้:
+
+```bash
+task_backup="$HOME/search-tool/docker-migration-$task_revision"
+mkdir -m 700 "$task_backup"
+systemctl --user is-enabled search-embedding.service > "$task_backup/embedding-enabled.txt" || true
+systemctl --user is-active search-embedding.service > "$task_backup/embedding-active.txt" || true
+systemctl --user show search-embedding.service --property=FragmentPath --value
+readlink -f "$HOME/search-tool/current" > "$task_backup/current-before.txt"
+install -m 600 "$HOME/.config/systemd/user/search-embedding.service" "$task_backup/search-embedding.service"
+install -m 600 "$HOME/search-tool/docker-api.sh" "$task_backup/docker-api.sh"
+```
+
+หาก FragmentPath ไม่ตรงกับไฟล์ที่สำรอง หรือ unit เดิมไม่ได้ทำงานตามที่คาด ให้หยุดทบทวนก่อน เก็บ Compose/config/image ของ API-only เดิมไว้ ไม่ prune
+
+**API จะมีช่วงหยุดบริการตั้งแต่ตรงนี้** หยุด API ก่อนเปลี่ยนโมเดล ไม่หยุด PostgreSQL/Grafana/Docker daemon:
+
+```bash
+bash "$HOME/search-tool/docker-api.sh" stop api
+systemctl --user disable --now search-embedding.service
+sudo ss -ltnp '( sport = :8081 or sport = :3100 )'
+```
+
+ทั้งสองพอร์ตต้องว่าง ถ้ายังมี listener ให้ตรวจผู้ครอบครอง ไม่ kill โดยเดา จากนั้น:
+
+```bash
+dc up -d --no-build --wait --wait-timeout 300 embedding
+dc run --rm --no-deps --entrypoint node api dist/scripts/check-server-startup.js
+dc up -d --no-build --wait --wait-timeout 300 api
+dc ps
+dc logs --tail 50 embedding api
 curl --noproxy '*' --fail --max-time 5 http://100.116.20.59:3100/health
 ```
 
-หากพอร์ตยังไม่ว่างหรือ up/health ล้มเหลว หยุดขั้นตอนและ rollback ห้ามเปลี่ยนไปใช้ 3000 หรือ `0.0.0.0` ห้ามสั่ง `docker compose down` กับ monitoring project
+ต้องผ่านทุกคำสั่ง หากส่วนใดล้มเหลวให้ rollback ไม่เปลี่ยนเป็น CPU, พอร์ต 3000, `0.0.0.0` หรือแก้ข้อมูลฐานเพื่อให้ผ่าน API startup gate ทดลอง embedding จริงและตรวจ profile แต่ `/health` ของแต่ละบริการเป็น liveness เท่านั้น หากโมเดลเสียภายหลัง API ใช้ fallback เดิม; Compose ไม่ restart บริการเมื่อ unhealthy เพราะกำหนด restart เป็น no
 
-## 4. Smoke test จากผู้เรียกจริง
+## 6. ตรวจจากผู้เรียกและถอน unit เดิม
 
-บน Mac/เครื่องเพื่อนที่อยู่ Tailscale ใช้สำเนาโค้ดที่ build แล้วและ `.env.peer.local` ส่วนตัว (600) ซึ่งมีเฉพาะ caller token เดิม ไม่ส่งรหัสฐานให้ผู้เรียก:
+บน Mac/เครื่องเพื่อนใน Tailscale ในสำเนาที่ build แล้ว พร้อม `.env.peer.local` ส่วนตัว:
 
 ```bash
 node --env-file=.env.peer.local dist/scripts/check-peer-api.js --url http://100.116.20.59:3100
 ```
 
-ต้องได้ `peer_integration_ready` ตรวจ health, 401 เมื่อไม่มี token, strict JSON, ค้นสินค้า, details, draft hidden, exact identity และ clarification หาก fixture หมวด/สินค้า draft ของ production เปลี่ยนให้ตรวจข้อมูลกับผู้ดูแลก่อนสรุปว่าระบบเสีย ไม่แก้ข้อมูลหรือสิทธิ์เพื่อให้ผ่าน บันทึก revision, image ID, เวลาและผลที่ไม่มี secrets; ดู `semantic_available`/warning codes แยกเพราะผลผ่านแบบ fallback ไม่ได้ยืนยันว่าโมเดลตอบได้
+ต้องได้ `peer_integration_ready` และ `semantic_available: true` ตรวจ auth, strict JSON, search, details, draft hidden, identity และ clarification ถ้าเป็น fallback ให้ตรวจ warnings ก่อนรับงาน หาก fixture สินค้าเปลี่ยนให้ตรวจข้อมูลจริง ไม่เพิ่มสิทธิ์หรือแก้สินค้าเพื่อให้ smoke ผ่าน
 
-เปิด/ปิด/ดู log ประจำวันบน Ubuntu หลัง deploy แล้ว (กำหนดตัวแปรในข้อ 2 ก่อน):
+หลังทั้ง container healthy และ peer ผ่านแล้วจึงลบ **เฉพาะ unit embedding เดิม** บน Ubuntu:
 
 ```bash
-docker compose up -d --no-build --wait --wait-timeout 150 api
-docker compose stop api
-docker compose logs --tail 50 -f api
+test -f "$task_backup/search-embedding.service" && \
+  rm -- "$HOME/.config/systemd/user/search-embedding.service"
+systemctl --user daemon-reload
+systemctl --user reset-failed search-embedding.service 2>/dev/null || true
 ```
 
-`stop` ไม่หยุดฐาน/โมเดล/Grafana และ `restart: "no"` ไม่เปิดหลัง reboot ต้องให้ Tailscale/ฐาน/โมเดลพร้อมก่อนเปิด API เอง
+ไม่ลบ systemd ของ Ubuntu ไม่ลบ PostgreSQL/monitoring services, source/binary/model เดิม หรือ backup ระหว่างตรวจรับ Unit templates และตัว installer systemd ถูกถอนจาก repo แล้ว; rollback อาศัยสำเนาจริงของเซิร์ฟเวอร์ ไม่สร้าง unit ใหม่จากค่าที่เดา
 
-## 5. Rollback กลับ systemd เดิม
+## 7. คำสั่งประจำวัน
 
-เก็บ release/current และ config ของ systemd เดิมไว้ตลอด ไม่ prune image/release เดิมระหว่างตรวจรับ หาก cutover หรือ smoke ล้มเหลว:
+จาก `Search-System` ของ release นี้ หรือใช้พาธเต็มถึง `deploy/compose.sh` หลังเข้า SSH ใหม่:
 
 ```bash
-docker compose stop api
-ss -ltnp '( sport = :3100 )'        # ต้องไม่มี listener ของ Docker แล้ว
-systemctl --user start search-tool-api.service
-systemctl --user status search-tool-api.service --no-pager
-journalctl --user -u search-tool-api.service -n 50 --no-pager
+bash deploy/compose.sh up -d --no-build --wait --wait-timeout 300  # เปิดทั้งคู่
+bash deploy/compose.sh ps
+bash deploy/compose.sh logs --tail 50 -f api embedding
+bash deploy/compose.sh stop                                    # ปิดทั้งคู่
+bash deploy/compose.sh restart api                             # restart เฉพาะ API
+```
+
+หลัง reboot ให้ Tailscale/ฐานพร้อม แล้วเปิดทั้งคู่เอง API จะรอโมเดล healthy ก่อน ห้ามเปิด wrapper API-only เดิมพร้อมกับ stack ใหม่นอกขั้นตอน rollback หาก replace config/model bind mount ด้วย inode ใหม่ให้ recreate container หลังวางแผนเปลี่ยน config ไม่ใช้ restart อย่างเดียว
+
+## 8. Rollback กลับ API-only Docker + host embedding
+
+ใช้เมื่อย้ายจาก `3b8e819` ตามขั้นตอนข้างต้น รันบน Ubuntu ใน release ใหม่:
+
+```bash
+dc stop api embedding
+sudo ss -ltnp '( sport = :8081 or sport = :3100 )'
+```
+
+ต้องไม่มี listener ของ containers ใหม่ แล้วคืน unit จากสำเนา:
+
+```bash
+install -m 600 "$task_backup/search-embedding.service" "$HOME/.config/systemd/user/search-embedding.service"
+systemctl --user daemon-reload
+systemctl --user start search-embedding.service
+systemctl --user status search-embedding.service --no-pager
+journalctl --user -u search-embedding.service -n 50 --no-pager
+if [ "$(cat "$task_backup/embedding-enabled.txt")" = enabled ]; then
+  systemctl --user enable search-embedding.service
+fi
+```
+
+ตรวจโมเดลพร้อมก่อนเริ่ม API-only:
+
+```bash
+bash "$HOME/search-tool/docker-api.sh" run --rm --no-deps --entrypoint node api dist/scripts/check-server-startup.js
+bash "$HOME/search-tool/docker-api.sh" up -d --no-build --wait --wait-timeout 150 api
 curl --noproxy '*' --fail --max-time 5 http://100.116.20.59:3100/health
 ```
 
-ใช้เมื่อ config/unit เดิมยืนยันแล้วว่าให้บริการที่ 3100 ถ้าของเดิมต่างออกไปให้ใช้ endpoint ที่บันทึกไว้ก่อน cutover แล้วตรวจผู้เรียกตามนั้น รัน peer check อีกครั้ง ย้อน enabled state เฉพาะเมื่อก่อน cutover บันทึกว่า enabled (`systemctl --user enable search-tool-api.service`); ถ้าเดิม disabled ให้คง disabled เพื่อเปิดด้วยมือ ไม่ enable โมเดลหรือ restart บริการอื่น ไม่มีการย้อน/ลบฐาน เวกเตอร์ หรือ migrations
+รัน peer check จาก Mac ซ้ำ ตรวจ semantic พร้อม ไม่ย้อนหรือลบฐาน/เวกเตอร์/config และไม่เปิด API systemd ที่เลิกใช้ไปแล้ว
 
-ถ้าต้องการย้อนเฉพาะ image ในการอัปเกรด Docker ภายหลัง ให้ stop api แล้วกำหนด `SEARCH_API_IMAGE` เป็น tag เดิมที่เก็บไว้ ใช้ Compose/config revision ที่เข้ากันได้ แล้ว `docker compose up -d --no-build --wait --wait-timeout 150 api` และตรวจ smoke ใหม่ ไม่ rebuild tag เดิมเพื่ออ้างว่าเป็น artifact เดิม
+การย้อนรุ่น Docker หลังย้ายครบแล้วให้เก็บ image IDs, Compose source และ metadata/config ของทั้งคู่ไว้ตาม release หยุด stack ใหม่ แล้วใช้ source/env/image เดิมที่เคยตรวจผ่านเปิดทั้งคู่ ห้าม rebuild tag เดิมเพื่ออ้างว่าเป็น artifact เดิม
 
-## ผลตรวจชุดส่งมอบ
+## การตรวจโค้ดและบันทึกผล
 
-บันทึกผลตรวจจริงในข้อความส่งมอบของ commit นี้ แยกผล Node typecheck/build/tests, Docker image build, Compose validation และ host smoke ชัดเจน การผ่าน unit tests บน Mac ไม่ได้แปลว่าตรวจ Ubuntu networking, UID mount หรือ production สำเร็จ หากไม่มี Docker Engine ต้องให้ผู้ดูแลรันข้อ 1–2 ในสภาพแวดล้อมที่มี Docker ก่อนอนุมัติ cutover
+```bash
+npm run typecheck
+npm run build
+npm test
+npm run test:docker
+```
 
-ตรวจบน Mac วันที่ 2026-11-03 ด้วย Node v24.19.0: `npm run typecheck` และ `npm run build` ผ่าน; `npm test` ผ่าน 1,278/1,278 หลังอนุญาต local HTTP listener (รอบแรกติด EPERM ในสภาพแวดล้อมจำกัด) ตรวจ syntax ตัวเริ่ม Docker และ YAML/ข้อกำหนด Compose ผ่าน ทดสอบตัวเริ่มด้วย config จำลอง: รับ 3100, ปฏิเสธ 3000/host ผิด/ไฟล์อ่านได้ทั่วไป/ไฟล์หาย และไม่พิมพ์ secrets โดยใช้ launcher จำลองแทนการเรียกฐาน ไม่มี Docker CLI/Engine ในเครื่องนี้ จึงยังไม่ได้ build image, รัน `docker compose config`, ทดสอบ container จริงหรือ production smoke ต้องทำบนเครื่องที่มี Docker ตามข้อ 1–2 ก่อน cutover
+`test:docker` ใช้ Python 3.11+ ทดสอบ config/permission/checksum, runtime/GPU guards, port conflict, identity/auth และ health โดยใช้ fixtures ไม่เปิดโมเดลหรือเชื่อม production สำหรับการตรวจรับจริงต้องทำ image build, GPU preflight และ peer smoke บน Ubuntu ตามข้อ 3–6 พร้อมบันทึก revision, image IDs, วันเวลาและผลที่ไม่มี secrets
+
+ผลตรวจบนเครื่องพัฒนาของ commit นี้: Node v24.19.0 ผ่าน typecheck/build และ npm test 1,274/1,274; Python 3.14.7 ผ่าน deployment tests 11/11; Compose CLI ทางการ v5.7.0 ตรวจ config และ dependency/GPU/mount/restart settings ผ่านด้วย fixture metadata ตรวจลิงก์ Markdown และ shell syntax ผ่าน เครื่องนี้ไม่มี Docker Engine จึงยังไม่ยืนยัน image build, NVIDIA/Vulkan ใน container หรือ production smoke และไม่มีการ deploy, push, หยุด/restart หรือลบ service บนเซิร์ฟเวอร์ในงาน commit นี้

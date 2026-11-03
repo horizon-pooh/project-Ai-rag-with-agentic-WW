@@ -30,7 +30,7 @@ npm run dev
 
 ## เวกเตอร์
 
-เปิดโมเดล Qwen บนเซิร์ฟเวอร์และรอพร้อมก่อนรัน Node ส่วน embedding บน Mac ต้องเปิด tunnel ของโมเดลด้วย
+บนเซิร์ฟเวอร์เปิด API และโมเดล Qwen ด้วย Docker Compose ชุดเดียวกัน โดยคง PostgreSQL ไว้บน host ดูขั้นตอนย้ายระบบและตรวจ GPU ในคู่มือ Docker ส่วนการพัฒนาบน Mac ต้องเปิด tunnel ของโมเดลด้วย
 
 - [เปิดโมเดล](docs/embedding-provider.md)
 - [สร้างเวกเตอร์ทีละชุด](docs/embedding-backfill.md)
@@ -41,8 +41,7 @@ npm run dev
 - [ผลประเมินชุดปัจจุบัน](docs/search-evaluation-results.md)
 - [วัดความเร็วและตรวจสิทธิ์](docs/search-performance.md)
 - [ผลวัดรอบปัจจุบัน](docs/search-performance-results.md)
-- [ติดตั้งบนเซิร์ฟเวอร์](docs/server-deployment.md)
-- [Docker สำหรับ API และ rollback](docs/docker-deployment.md)
+- [Docker สำหรับ API + embedding และ rollback](docs/docker-deployment.md)
 - [ส่งต่อให้ระบบสนทนา](docs/integration-handoff.md)
 
 ## ตรวจโค้ด
@@ -51,6 +50,7 @@ npm run dev
 npm run typecheck
 npm run build
 npm test
+npm run test:docker
 ```
 
 การแก้ฐานใช้ migration ตามลำดับ ตรวจ `npm run db:migrate:plan` ก่อนเสมอ และไม่แก้ไฟล์ SQL ที่เคยรันแล้ว
