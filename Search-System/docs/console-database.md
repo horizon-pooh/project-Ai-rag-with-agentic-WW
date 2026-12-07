@@ -1,11 +1,11 @@
 # ฐานข้อมูลแยกสำหรับ Dev Console
 
-Commit 32 เพิ่มฐาน `search_console` แยกจาก `supabase_db_product` เท่านั้น ยังไม่ต่อ pool เข้ากับ Fastify และยังไม่มี Console endpoints, login หรือ feature tables ฝั่ง Public Search จึงไม่ต้องมีฐานหรือ credentials ของ Console เพื่อรันต่อ
+ฐาน `search_console` แยกจาก `supabase_db_product` ตั้งแต่ Commit 32 ส่วน Commit 33 เพิ่ม [Console Auth API](console-auth.md) แบบ opt-in ฝั่ง Public Search ยังรันได้โดยไม่ต้องมีฐานหรือ credentials ของ Console เมื่อไม่เปิด Console
 
 | ขอบเขต | บัญชี | สิทธิ์ |
 |---|---|---|
 | Console migration | `search_console_migrator` | เจ้าของฐาน `search_console`, schema และ migration ledger ไม่ใช่ superuser |
-| Console runtime | `search_console_api` | `CONNECT` ฐาน Console และ `USAGE` schema `search_console`; migration ของแต่ละฟีเจอร์จะ grant สิทธิ์บน object เท่าที่จำเป็น |
+| Console runtime | `search_console_api` | `CONNECT` ฐาน Console และ `USAGE` schema `search_console`; migration ของแต่ละฟีเจอร์ grant สิทธิ์บน object เท่าที่จำเป็น |
 | Product catalog | `search_api` และบัญชีเดิม | ใช้ฐานและ ledger เดิม ไม่แชร์ credentials หรือ role กับ Console |
 
 ## เตรียมฐานใหม่
@@ -40,13 +40,13 @@ REVOKE CREATE ON SCHEMA public FROM PUBLIC;
    npm run console:db:migrate:plan
    ```
 
-บนฐานใหม่ `plan` แสดง `0001_console_schema` เป็นรายการค้างโดยไม่สร้าง schema หรือ ledger; หลัง `up` ครั้งแรก `pending` จะว่าง และ `up` รอบต่อไปจะไม่ทำซ้ำ ไม่มีคำสั่ง `down` สำหรับ Console ในรอบนี้
+บนฐานใหม่ `plan` แสดง `0001_console_schema` และ `0002_admin_auth` เป็นรายการค้างโดยไม่สร้าง schema หรือ ledger; หลัง `up` ครั้งแรก `pending` จะว่าง และ `up` รอบต่อไปจะไม่ทำซ้ำ ไม่มีคำสั่ง `down` สำหรับ Console
 
 ไฟล์ใน `migrations-console/` ใช้ `console_migrations.checksums` และ `console_migrations.pgmigrations` ไม่แก้ไฟล์ที่ถูกบันทึก checksum แล้ว ให้เพิ่ม migration ใหม่ ล็อก migration ของ Console ใช้ key แยกจาก catalog
 
 ## เตรียม config ฝั่ง runtime
 
-[`.env.console.example`](../.env.console.example) แสดงตัวแปรของ runtime เท่านั้น ค่าเริ่มต้น `CONSOLE_DATABASE_ENABLED=false` เมื่อมีผู้เรียกใช้ pool ในรอบถัดไป ให้ส่ง env ส่วน runtime เข้า `readConsoleDatabaseConfig` และเรียก `check()` ก่อนรับงาน จากนั้นให้เจ้าของ lifecycle เรียก `close()` ตอน shutdown การตั้ง env ตอนนี้ยังไม่เปิด Console หรือทำให้ Public Search เชื่อมฐานเพิ่ม
+[`.env.console.example`](../.env.console.example) แสดงตัวแปรของ runtime เท่านั้น ค่าเริ่มต้น `CONSOLE_DATABASE_ENABLED=false` เมื่อเปิด Fastify จะตรวจ identity และ schema ของ Console ก่อนรับงาน พร้อมปิด pool ของ Console ตอน shutdown แยกจาก pool สินค้า ดู [ขั้นตอน bootstrap และเปิด API](console-auth.md)
 
 ## ทดสอบโดยไม่ใช้เซิร์ฟเวอร์จริง
 

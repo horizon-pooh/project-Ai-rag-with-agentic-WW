@@ -68,10 +68,13 @@ test("unused Console pool closes once; public app does not require a Console dat
   assert.equal(db.close(),db.close());
   await db.close();
   const previous=process.env.CONSOLE_DATABASE_ENABLED;
-  process.env.CONSOLE_DATABASE_ENABLED="true";
+  process.env.CONSOLE_DATABASE_ENABLED="false";
   const app=buildApp({database:null,api:null,logger:false});
   try {
     assert.deepEqual((await app.inject({url:"/health"})).json(),{status:"ok",service:"search-system"});
+    const disabled=await app.inject({url:"/admin/api/v1/session"});
+    assert.equal(disabled.statusCode,404);
+    assert.equal(disabled.json().issues[0].code,"route_not_found");
   } finally {
     if(previous===undefined)delete process.env.CONSOLE_DATABASE_ENABLED;
     else process.env.CONSOLE_DATABASE_ENABLED=previous;

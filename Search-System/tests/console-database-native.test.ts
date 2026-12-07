@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {execFile} from "node:child_process";
+import {execFile,execFileSync} from "node:child_process";
 import {randomBytes} from "node:crypto";
 import {copyFile,mkdir,mkdtemp,rm,writeFile,appendFile} from "node:fs/promises";
 import {createServer} from "node:net";
@@ -11,11 +11,14 @@ import {Client} from "pg";
 import {readConsoleDatabaseConfig,readConsoleMigrationConfig} from "../src/config/console-database.config.js";
 import {checkConsoleIdentity,createConsoleDatabase} from "../src/database/console-postgres.js";
 import {migrateConsoleUp,planConsoleMigrations} from "../src/database/migrations.js";
+import {buildApp} from "../src/app.js";
+import {sessionHash} from "../src/services/console-credentials.js";
 
 const exec=promisify(execFile);
 const native=process.env.CONSOLE_DB_TEST_NATIVE==="1";
 const directory=resolve("migrations-console");
 const invalid={code:"CONSOLE_DB_IDENTITY_INVALID"};
+const migrationNames=["0001_console_schema","0002_admin_auth"];
 
 async function freePort() {
   const server=createServer();
@@ -71,18 +74,18 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
     const migrator=new Client(readConsoleMigrationConfig(vars));
     clients.push(migrator);await migrator.connect();
     const runtime=createConsoleDatabase(config);
+    const cwd=join(temp,"cli");
     try {
       await t.test("planning only reads; runtime requires the migrated schema",async()=>{
-        assert.deepEqual((await planConsoleMigrations(migrator,directory)).pending,["0001_console_schema"]);
+        assert.deepEqual((await planConsoleMigrations(migrator,directory)).pending,migrationNames);
         const {rows:[schemas]}=await consoleAdmin.query("SELECT to_regnamespace('search_console') AS app,to_regnamespace('console_migrations') AS ledger");
         assert.deepEqual(schemas,{app:null,ledger:null});
         await assert.rejects(runtime.check(),invalid);
         assert.equal(runtime.pool.totalCount,0);
       });
       await t.test("CLI uses only the private Console migration file; up is idempotent",async()=>{
-        const cwd=join(temp,"cli");
         await mkdir(join(cwd,"migrations-console"),{recursive:true});
-        await copyFile(join(directory,"0001_console_schema.sql"),join(cwd,"migrations-console","0001_console_schema.sql"));
+        for(const name of migrationNames)await copyFile(join(directory,`${name}.sql`),join(cwd,"migrations-console",`${name}.sql`));
         await writeFile(join(cwd,".env.console-migration.local"),
           Object.entries(vars).map(([k,v])=>`${k}=${v}`).join("\n")+"\n",{mode:0o600});
         const cli=resolve("src/scripts/migrate-console-database.ts");
@@ -94,14 +97,14 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
           assert.ok(!stdout.includes(migratorPass));
           return JSON.parse(stdout);
         };
-        assert.deepEqual((await run("plan")).pending,["0001_console_schema"]);
-        assert.deepEqual((await run("up")).applied,["0001_console_schema"]);
+        assert.deepEqual((await run("plan")).pending,migrationNames);
+        assert.deepEqual((await run("up")).applied,migrationNames);
         assert.deepEqual((await run("up")).applied,[]);
         assert.deepEqual((await run("plan")).pending,[]);
         const {rows:[ledger]}=await migrator.query(`SELECT
           (SELECT count(*)::int FROM console_migrations.checksums) AS checksums,
           (SELECT count(*)::int FROM console_migrations.pgmigrations) AS history`);
-        assert.deepEqual(ledger,{checksums:1,history:1});
+        assert.deepEqual(ledger,{checksums:2,history:2});
       });
       await t.test("runtime passes identity but cannot migrate, create objects or read the ledger",async()=>{
         assert.deepEqual(await runtime.check(),{database:"search_console",role:"search_console_api",readOnly:false});
@@ -111,7 +114,8 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
           await assert.rejects(planConsoleMigrations(client,directory),invalid);
           await assert.rejects(migrateConsoleUp(client,directory),invalid);
           for(const sql of ["CREATE TABLE search_console.denied(id int)","CREATE TEMP TABLE denied(id int)",
-            "SELECT * FROM console_migrations.checksums","SELECT * FROM console_migrations.pgmigrations"])
+            "SELECT * FROM console_migrations.checksums","SELECT * FROM console_migrations.pgmigrations",
+            "UPDATE search_console.admin_users SET enabled=false","SELECT * FROM search_console.admin_auth_audit"])
             await assert.rejects(client.query(sql),{code:"42501"});
         } finally {client.release();}
         await consoleAdmin.query("GRANT USAGE ON SCHEMA console_migrations TO search_console_api");
@@ -136,10 +140,70 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
         await mkdir(tampered);
         const file=join(tampered,"0001_console_schema.sql");
         await copyFile(join(directory,"0001_console_schema.sql"),file);
+        await copyFile(join(directory,"0002_admin_auth.sql"),join(tampered,"0002_admin_auth.sql"));
         await appendFile(file,"\n-- fixture change\n");
         await assert.rejects(planConsoleMigrations(migrator,tampered),/checksum/);
         await assert.rejects(migrateConsoleUp(migrator,tampered),/checksum/);
         assert.deepEqual(await migrateConsoleUp(migrator,directory),[]);
+      });
+      await t.test("owner bootstraps once; real Console login, expiry, logout and audit use the separate DB",async()=>{
+        const adminPassphrase=password(),username="fixture-admin",origin="http://127.0.0.1:3000";
+        const bootstrap=(name:string)=>execFileSync(process.execPath,
+          ["--import",import.meta.resolve("tsx"),resolve("src/scripts/bootstrap-console-admin.ts"),name],
+          {cwd,input:adminPassphrase+"\n",encoding:"utf8",timeout:6000,stdio:["pipe","pipe","pipe"]});
+        const output=bootstrap(username);
+        assert.equal(JSON.parse(output).status,"created");
+        assert.ok(!output.includes(adminPassphrase));
+        assert.throws(()=>bootstrap("second-admin"),(error:unknown)=>{
+          const child=error as {status:number;stderr:string};
+          return child.status===1 && !child.stderr.includes(adminPassphrase);
+        });
+        const credentials=await consoleAdmin.query("SELECT username,password_hash FROM search_console.admin_users");
+        assert.equal(credentials.rowCount,1);
+        assert.equal(credentials.rows[0].username,username);
+        assert.match(credentials.rows[0].password_hash,/^scrypt-v1:/);
+        assert.ok(!credentials.rows[0].password_hash.includes(adminPassphrase));
+
+        const settings={CONSOLE_DATABASE_ENABLED:"true",CONSOLE_ORIGIN:origin,NODE_ENV:"development",HOST:"127.0.0.1",
+          CONSOLE_DATABASE_URL:`postgresql://search_console_api@127.0.0.1:${port}/search_console`,CONSOLE_DATABASE_PASSWORD:apiPass};
+        const previous=Object.fromEntries(Object.keys(settings).map(key=>[key,process.env[key]]));
+        Object.assign(process.env,settings);
+        let app:ReturnType<typeof buildApp>|undefined;
+        try{
+          app=buildApp({database:null,api:null,logger:false});
+          const login=(pass:string)=>app!.inject({method:"POST",url:"/admin/api/v1/login",
+            payload:{username,password:pass},headers:{origin}});
+          assert.equal((await login("not-the-password")).statusCode,401);
+          const first=await login(adminPassphrase);
+          assert.equal(first.statusCode,200,first.body);
+          const cookie=(first.headers["set-cookie"] as string).split(";")[0]!;
+          const token=cookie.split("=")[1]!;
+          const hash=(await consoleAdmin.query("SELECT token_hash FROM search_console.admin_sessions")).rows[0].token_hash;
+          assert.equal(hash,sessionHash(token));
+          assert.notEqual(hash,token);
+          const active=await app.inject({url:"/admin/api/v1/session",headers:{cookie}});
+          assert.equal(active.statusCode,200);
+          await consoleAdmin.query("UPDATE search_console.admin_sessions SET expires_at=now()-interval '1s' WHERE token_hash=$1",[hash]);
+          assert.equal((await app.inject({url:"/admin/api/v1/session",headers:{cookie}})).statusCode,401);
+          const second=await login(adminPassphrase);
+          assert.equal(second.statusCode,200);
+          const latest=(second.headers["set-cookie"] as string).split(";")[0]!;
+          const logout=await app.inject({method:"POST",url:"/admin/api/v1/logout",
+            headers:{origin,cookie:latest,"x-csrf-token":second.json().csrf_token}});
+          assert.equal(logout.statusCode,200);
+          assert.equal((await app.inject({url:"/admin/api/v1/session",headers:{cookie:latest}})).statusCode,401);
+          const audit=await consoleAdmin.query("SELECT event,user_id,request_id FROM search_console.admin_auth_audit ORDER BY id");
+          assert.deepEqual(audit.rows.map(row=>row.event),["bootstrap","login_failure","login_success","login_success","logout"]);
+          assert.equal(audit.rows[1].user_id,null);
+          assert.equal(audit.rows[2].request_id,first.headers["x-request-id"]);
+          assert.equal(audit.rows[4].request_id,logout.headers["x-request-id"]);
+        }finally{
+          try{await app?.close();}finally{
+            for(const [key,value] of Object.entries(previous)){
+              if(value===undefined)delete process.env[key];else process.env[key]=value;
+            }
+          }
+        }
       });
       await t.test("the two PostgreSQL databases remain isolated and catalog data is unchanged",async()=>{
         for(const bad of [
