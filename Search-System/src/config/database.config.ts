@@ -1,5 +1,7 @@
 import type { PoolConfig } from "pg";
 
+export const CATALOG_STATEMENT_TIMEOUT_MS=10_000;
+
 export type DataSource = "mock" | "postgres";
 export interface DatabaseConfig {
   host: string;
@@ -52,9 +54,10 @@ export function databasePoolOptions(config: DatabaseConfig): PoolConfig {
     application_name: "search-tool-api",
     connectionTimeoutMillis: 5000,
     idleTimeoutMillis: 30000,
-    statement_timeout: 10000,
+    statement_timeout: CATALOG_STATEMENT_TIMEOUT_MS,
     query_timeout: 15000,
     idle_in_transaction_session_timeout: 15000,
-    options: "-c default_transaction_read_only=on -c search_path=pg_catalog,public,extensions",
+    // Detect socket closure during execution, not just when the next SQL result is written.
+    options: "-c default_transaction_read_only=on -c search_path=pg_catalog,public,extensions -c client_connection_check_interval=100",
   };
 }

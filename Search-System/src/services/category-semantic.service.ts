@@ -1,5 +1,4 @@
 import type {QueryEmbeddingCache} from "../embeddings/query-embedding-cache.js";
-import type {PoolClient} from "pg";
 import {createLlamaEmbeddingProvider} from "../embeddings/llama-embedding.provider.js";
 import {EmbeddingError,type EmbeddingResult} from "../embeddings/embedding.types.js";
 import {embeddingConfigurationHash} from "../config/embedding.config.js";
@@ -7,9 +6,9 @@ import type {CategorySemanticConfig} from "../config/category-semantic.config.js
 import type {CategoryResolution,CategoryCandidate,CategoryGroupResolution} from "../types/category-resolution.types.js";
 import type {CategorySemanticState,CategorySemanticPrepared,SemanticCategoryEvidence} from "../types/category-semantic.types.js";
 import {createCategoryResolutionRepository} from "../repositories/category-resolution.repository.js";
-import {CatalogDataError} from "../types/catalog-read.types.js";
+import {CatalogDataError,type CatalogClient} from "../types/catalog-read.types.js";
+import type {SearchExecution} from "../runtime/search-deadline.js";
 export interface QueryEmbeddingProvider {embed(input:{texts:readonly string[];purpose:"query";signal?:AbortSignal}):Promise<EmbeddingResult>}
-type Database=Pick<PoolClient,"query">;
 export function createCategorySemanticEngine(rawConfig:CategorySemanticConfig,provider?:QueryEmbeddingProvider,options:{queryCache?:QueryEmbeddingCache}={}) {
  const config=structuredClone(rawConfig);
  if(!/^EM\d{4}$/.test(config.modelId) || !/^[0-9a-f]{64}$/.test(config.artifactSha256) || embeddingConfigurationHash(config.profile)!==config.configurationHash ||
@@ -22,7 +21,7 @@ export function createCategorySemanticEngine(rawConfig:CategorySemanticConfig,pr
   (["unknown_category","similar_labels_require_confirmation"].includes(group.reason) ||
    (group.reason==="candidate_limit_exceeded" && group.candidates.length>0 && group.candidates.every(c=>c.match_kind==="similar"))) && !/^[a-z]{2}\d{4}$/i.test(group.phrase);
  return {
-  async readiness(db:Database):Promise<CategorySemanticState> {
+   async readiness(db:CatalogClient):Promise<CategorySemanticState> {
    const r=(await db.query<{state:CategorySemanticState}>("SELECT catalog_search.category_semantic_state_v1($1,$2,$3) AS state",scalarParams)).rows[0]?.state;
    if(!r || !["ready","model_unavailable","coverage_incomplete"].includes(r.status) || !Number.isInteger(r.total) || !Number.isInteger(r.fresh) || r.total<r.fresh || r.fresh<0)throw new CatalogDataError();
    return r;
@@ -31,13 +30,17 @@ export function createCategorySemanticEngine(rawConfig:CategorySemanticConfig,pr
    return lexical.status==="needs_clarification" && !lexical.input_category_ids && lexical.groups.some(needed);
   },
   /** Called only OUTSIDE the repository transaction/checked-out connection. */
-  async prepare(lexical:CategoryResolution,state:CategorySemanticState):Promise<CategorySemanticPrepared> {
+   async prepare(lexical:CategoryResolution,state:CategorySemanticState,execution?:SearchExecution):Promise<CategorySemanticPrepared> {
+    execution?.remainingMs();
    const out:CategorySemanticPrepared={lexical:structuredClone(lexical),state,vectors:[],warning:null,cache_warnings:[]};
    if(state.status!=="ready")return {...out,warning:{code:"category_semantic_"+state.status,message:"Category semantic evidence is unavailable; lexical resolution retained."}};
-   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),5000);
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),5000);
+    const signal=execution?AbortSignal.any([execution.signal,controller.signal]):controller.signal;
    try {
     for(const [index,group] of lexical.groups.entries())if(needed(group)){
-     const r=await embedder.embed({texts:[group.phrase],purpose:"query",signal:controller.signal});
+      execution?.remainingMs();
+      const r=await embedder.embed({texts:[group.phrase],purpose:"query",signal});
+      execution?.remainingMs();
      if(r.configurationHash!==config.configurationHash || r.model!==config.profile.model || r.dimensions!==config.profile.dimensions || r.purpose!=="query" ||
       r.vectors.length!==1 || r.vectors[0]!.length!==config.profile.dimensions || !r.vectors[0]!.every(v=>Number.isFinite(v) && Number.isFinite(Math.fround(v))) ||
       Math.abs(Math.hypot(...r.vectors[0]!)-1)>0.01)throw new EmbeddingError("invalid_response");
@@ -45,13 +48,14 @@ export function createCategorySemanticEngine(rawConfig:CategorySemanticConfig,pr
      if(r.cache_status==="hit" || r.cache_status==="shared")out.cache_warnings!.push({code:r.cache_status==="hit"?"category_query_embedding_cached":"category_query_embedding_shared",message:"ใช้เวกเตอร์คำหมวดที่ตรง profile จาก cache หรืองานร่วม"});
     }
     return out;
-   }catch(error){
+    }catch(error){
+     execution?.remainingMs();
     if(!(error instanceof EmbeddingError))throw error;
     // Never apply a partial set of an explicit multi-phrase request.
     return {...out,vectors:[],cache_warnings:[],warning:{code:"category_semantic_"+error.code,message:"Category embedding unavailable; lexical resolution retained."}};
    }finally{clearTimeout(timer);}
   },
-  async resolve(db:Database,current:CategoryResolution,prepared:CategorySemanticPrepared):Promise<CategoryResolution> {
+   async resolve(db:CatalogClient,current:CategoryResolution,prepared:CategorySemanticPrepared):Promise<CategoryResolution> {
    // Rerun lexical selectors in the final search snapshot; exact evidence always takes precedence.
    if(!this.hasWork(current))return current;
    if(current.query!==prepared.lexical.query || current.groups.length!==prepared.lexical.groups.length)throw new CatalogDataError();

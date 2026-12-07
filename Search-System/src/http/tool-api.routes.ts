@@ -10,6 +10,7 @@ import {detailsResponseSchema,httpErrorSchema,validDetailsResponse} from "../sch
 import {validateToolSearchResponse} from "../validation/tool-search.validation.js";
 import {databaseErrorCode} from "../database/postgres.js";
 import {routeNotFound} from "./not-found.js";
+import {executeSearchRequest} from "./search-execution.js";
 
 const emptyQuery={type:"object",additionalProperties:false,properties:{}};
 function validationIssues(error:Partial<FastifyError>):ContractIssue[] {
@@ -20,7 +21,7 @@ function validationIssues(error:Partial<FastifyError>):ContractIssue[] {
   return {path:(prefix+(v.instancePath??"")+suffix)||"/",code:v.keyword??"invalid_value",message:"Invalid request value"};
  });
 }
-export const toolApiPlugin:FastifyPluginAsync<{config:ToolApiConfig;service:ToolApiService}>=async(app,{config,service})=>{
+export const toolApiPlugin:FastifyPluginAsync<{config:ToolApiConfig;service:ToolApiService;deadlineMs:number}>=async(app,{config,service,deadlineMs})=>{
  const digest=createHash("sha256").update(config.token).digest();
  app.addHook("onRequest",async(request,reply)=>{
   reply.header("cache-control","no-store");
@@ -47,19 +48,28 @@ export const toolApiPlugin:FastifyPluginAsync<{config:ToolApiConfig;service:Tool
  app.setNotFoundHandler(routeNotFound);
  app.post("/search",{schema:{body:searchRequestSchema,querystring:emptyQuery,
    response:{200:searchResponseSchema,400:searchResponseSchema,401:httpErrorSchema,409:searchResponseSchema,413:httpErrorSchema,415:httpErrorSchema,503:searchResponseSchema}}},async(request,reply)=>{
-  const response=await service.search(request.body,request.id);
-  if(!validateToolSearchResponse(response).valid)throw new CatalogDataError();
+  const response=await executeSearchRequest(reply,deadlineMs,async execution=>{
+   const response=await service.search(request.body,request.id,execution);
+   if(!validateToolSearchResponse(response).valid)throw new CatalogDataError();
+   return response;
+  });
+  if(response===undefined)return;
   const status=response.status==="invalid_request"?400:response.status==="constraint_conflict"?409:response.status==="search_unavailable"?503:200;
   return reply.code(status).send(response);
  });
  app.get<{Params:{article_id:string}}>("/products/:article_id",{schema:{
    params:{type:"object",additionalProperties:false,required:["article_id"],properties:{article_id:{type:"string",pattern:"^1[0-9]{5}$"}}},querystring:emptyQuery,
    response:{200:detailsResponseSchema,400:httpErrorSchema,401:httpErrorSchema,404:httpErrorSchema,503:httpErrorSchema}}},async(request,reply)=>{
-  const details=await service.details(Number(request.params.article_id));
-  if(!details)return reply.code(404).send({version:"1",request_id:request.id,status:"not_found",
-    issues:[{path:"/params/article_id",code:"product_not_found",message:"Published product not found"}]});
-  const response={version:"1" as const,request_id:request.id,status:"ok" as const,details};
-  if(!validDetailsResponse(response))throw new CatalogDataError();
+  const response=await executeSearchRequest(reply,deadlineMs,async execution=>{
+   const details=await service.details(Number(request.params.article_id),execution);
+   if(!details)return null;
+   const result={version:"1" as const,request_id:request.id,status:"ok" as const,details};
+   if(!validDetailsResponse(result))throw new CatalogDataError();
+   return result;
+  });
+  if(response===undefined)return;
+  if(response===null)return reply.code(404).send({version:"1",request_id:request.id,status:"not_found",
+     issues:[{path:"/params/article_id",code:"product_not_found",message:"Published product not found"}]});
   return reply.send(response);
  });
 };

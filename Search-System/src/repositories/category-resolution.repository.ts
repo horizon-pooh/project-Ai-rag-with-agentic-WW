@@ -1,8 +1,8 @@
-import type { PoolClient } from "pg";
+import type {CatalogClient} from "../types/catalog-read.types.js";
 import type { CategoryCandidate, CategoryCandidateGroup, CategoryLeafScope,
   CategoryResolutionRepository } from "../types/category-resolution.types.js";
 
-export function createCategoryResolutionRepository(client: Pick<PoolClient,"query">): CategoryResolutionRepository {
+export function createCategoryResolutionRepository(client: CatalogClient): CategoryResolutionRepository {
   return {
     async findCandidates(phrases) {
       if (!Array.isArray(phrases) || phrases.length<1 || phrases.length>5 || phrases.some(p=>

@@ -1,4 +1,4 @@
-import type {PoolClient} from "pg";
+import type {CatalogClient} from "../types/catalog-read.types.js";
 import type {CategoryResolution,CategoryLeafScope,SelectorIssue} from "../types/category-resolution.types.js";
 import type {ToolSearchFilters} from "../types/tool-search.types.js";
 import {parseToolSearchRequest} from "../validation/tool-search.validation.js";
@@ -7,7 +7,7 @@ import {resolveCategoryQuery} from "./category-resolution.service.js";
 
 interface IdScope {status:"resolved"|"needs_clarification";issues:SelectorIssue[];category_ids:string[];scopes:CategoryLeafScope[]}
 /** Use a transaction-bound client for a consistent category/filter/search snapshot. */
-export async function resolveCategoryFilters(client:Pick<PoolClient,"query">,filters:ToolSearchFilters):Promise<CategoryResolution>{
+export async function resolveCategoryFilters(client:CatalogClient,filters:ToolSearchFilters):Promise<CategoryResolution>{
  const parsed=parseToolSearchRequest({query:"metadata resolution",filters});
  if(!parsed.valid)throw new TypeError("Invalid selector filters");
  const input=parsed.value.filters;

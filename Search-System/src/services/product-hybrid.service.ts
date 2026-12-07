@@ -1,5 +1,4 @@
 import type {QueryEmbeddingCache} from "../embeddings/query-embedding-cache.js";
-import type {PoolClient} from "pg";
 import type {ProductHybridConfig} from "../config/product-hybrid.config.js";
 import {embeddingConfigurationHash} from "../config/embedding.config.js";
 import {createLlamaEmbeddingProvider} from "../embeddings/llama-embedding.provider.js";
@@ -9,8 +8,8 @@ import type {ProductHybridPrepared,ProductSemanticState} from "../types/product-
 import type {NormalizedToolSearchRequest} from "../types/tool-search.types.js";
 import type {TypedFilterResolution} from "../types/typed-filter.types.js";
 import type {KeywordSearchEnvelope} from "../types/keyword-search.types.js";
-import {CatalogDataError} from "../types/catalog-read.types.js";
-type Database=Pick<PoolClient,"query">;
+import {CatalogDataError,type CatalogClient} from "../types/catalog-read.types.js";
+import type {SearchExecution} from "../runtime/search-deadline.js";
 export function createProductHybridEngine(raw:ProductHybridConfig,provider?:QueryEmbeddingProvider,options:{queryCache?:QueryEmbeddingCache}={}) {
  const config=structuredClone(raw);
  if(!/^EM\d{4}$/.test(config.modelId) || !/^[0-9a-f]{64}$/.test(config.artifactSha256) || embeddingConfigurationHash(config.profile)!==config.configurationHash)throw new Error("Invalid hybrid configuration");
@@ -20,7 +19,7 @@ export function createProductHybridEngine(raw:ProductHybridConfig,provider?:Quer
   requested(request:NormalizedToolSearchRequest):boolean {
    const q=request.query.trim();return request.sort==="relevance" && !request.exact && !/^1\d{5}$/.test(q) && !/^[A-Z]{2}\d{4}-\d{3,}$/.test(q) && Boolean((request.semantic_query??q).trim());
   },
-  async readiness(db:Database,scope:string[],request:NormalizedToolSearchRequest):Promise<ProductSemanticState> {
+   async readiness(db:CatalogClient,scope:string[],request:NormalizedToolSearchRequest):Promise<ProductSemanticState> {
    const typed=(await db.query<{r:TypedFilterResolution}>("SELECT catalog_search.resolve_typed_filters_v2($1::text[],$2::jsonb) r",[scope,JSON.stringify(request.filters)])).rows[0]?.r;
    if(!typed || !Array.isArray(typed.branches))throw new CatalogDataError();
    if(typed.status!=="resolved")return {status:"filters_unresolved",total:0,fresh:0};
@@ -35,18 +34,26 @@ export function createProductHybridEngine(raw:ProductHybridConfig,provider?:Quer
    return r;
   },
   // เรียกหลังคืน connection ฐานแล้ว ไม่ค้าง transaction ระหว่างรอโมเดล
-  async prepare(scope:string[],request:NormalizedToolSearchRequest,state:ProductSemanticState):Promise<ProductHybridPrepared> {
+   async prepare(scope:string[],request:NormalizedToolSearchRequest,state:ProductSemanticState,execution?:SearchExecution):Promise<ProductHybridPrepared> {
+    execution?.remainingMs();
    const out:ProductHybridPrepared={scope:[...scope].sort(),vector:null,warning:null};
    if(state.status!=="ready")return {...out,warning:{code:"product_hybrid_"+state.status,message:"เวกเตอร์ในขอบเขตยังไม่พร้อม ใช้ keyword"}};
    try {
-    const r=await embedder.embed({texts:[(request.semantic_query??request.query).trim()],purpose:"query",signal:AbortSignal.timeout(5000)});
+     const timeout=AbortSignal.timeout(5000);
+     const signal=execution?AbortSignal.any([execution.signal,timeout]):timeout;
+     const r=await embedder.embed({texts:[(request.semantic_query??request.query).trim()],purpose:"query",signal});
+     execution?.remainingMs();
     if(r.configurationHash!==config.configurationHash || r.model!==config.profile.model || r.dimensions!==config.profile.dimensions || r.purpose!=="query" ||
      r.vectors.length!==1 || r.vectors[0]!.length!==config.profile.dimensions || !r.vectors[0]!.every(n=>Number.isFinite(n) && Number.isFinite(Math.fround(n))) ||
      Math.abs(Math.hypot(...r.vectors[0]!)-1)>0.01)throw new EmbeddingError("invalid_response");
     return {...out,vector:r.vectors[0]!,warning:r.cache_status==="hit"?{code:"product_query_embedding_cached",message:"ใช้เวกเตอร์คำค้นจาก cache ของโมเดลที่ตรงกัน"}:r.cache_status==="shared"?{code:"product_query_embedding_shared",message:"ใช้ผลคำค้นเดียวกับงานที่กำลังรอโมเดล"}:null};
-   }catch(e){if(!(e instanceof EmbeddingError))throw e;return {...out,warning:{code:"product_hybrid_"+e.code,message:"โมเดลสร้างเวกเตอร์ไม่พร้อม ใช้ keyword"}};}
+    }catch(e){
+     execution?.remainingMs();
+     if(!(e instanceof EmbeddingError))throw e;
+     return {...out,warning:{code:"product_hybrid_"+e.code,message:"โมเดลสร้างเวกเตอร์ไม่พร้อม ใช้ keyword"}};
+    }
   },
-  async search(db:Database,scope:string[],request:NormalizedToolSearchRequest,prepared:ProductHybridPrepared):Promise<KeywordSearchEnvelope> {
+   async search(db:CatalogClient,scope:string[],request:NormalizedToolSearchRequest,prepared:ProductHybridPrepared):Promise<KeywordSearchEnvelope> {
    const same=[...scope].sort().join(",")===prepared.scope.join(",");
    if(!prepared.vector || !same) {
     const r=(await db.query<{result:KeywordSearchEnvelope}>("SELECT catalog_search.search_products_keyword($1::text[],$2::jsonb) result",[scope,JSON.stringify(request)])).rows[0]?.result;

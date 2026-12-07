@@ -2,14 +2,16 @@ import type {CatalogProductDetails,CatalogSearchSnapshot} from "../types/catalog
 import type {ToolSearchResponse} from "../types/tool-search.types.js";
 import {parseToolSearchRequest} from "../validation/tool-search.validation.js";
 import {mapCatalogSearchResponse} from "../validation/catalog-response.mapper.js";
+import type {SearchExecution} from "../runtime/search-deadline.js";
 export interface CatalogGateway {
-  search(input:unknown):Promise<CatalogSearchSnapshot>;
-  findDetails(article:number):Promise<CatalogProductDetails|null>;
+  search(input:unknown,execution?:SearchExecution):Promise<CatalogSearchSnapshot>;
+  findDetails(article:number,execution?:SearchExecution):Promise<CatalogProductDetails|null>;
 }
 /** Keep category inference explicit and bounded. No semantic/query rewriting or full-catalog scan. */
 export function createToolApiService(catalog:CatalogGateway) {
   return {
-    async search(input:unknown,requestId:string):Promise<ToolSearchResponse> {
+    async search(input:unknown,requestId:string,execution?:SearchExecution):Promise<ToolSearchResponse> {
+      execution?.remainingMs();
       const parsed=parseToolSearchRequest(input);
       if(!parsed.valid)return {version:"1",request_id:requestId,status:"invalid_request",issues:parsed.issues};
       const original=parsed.value;
@@ -17,7 +19,9 @@ export function createToolApiService(catalog:CatalogGateway) {
         !original.exact && Boolean(original.query.trim()) && !/^1[0-9]{5}$/.test(original.query.trim()) &&
         !/^[A-Z]{2}[0-9]{4}-[0-9]{3,}$/.test(original.query.trim());
       const request=infer ? {...original,filters:{...original.filters,category_query:original.query.trim()}} : original;
-      const response=mapCatalogSearchResponse(await catalog.search(request),requestId);
+      const snapshot=await catalog.search(request,execution);
+      execution?.remainingMs();
+      const response=mapCatalogSearchResponse(snapshot,requestId);
       // The inferred scope was supplied by /query, not by a nonexistent input filter.
       if(infer) {
         if(response.status==="ok" || response.status==="no_matches") {
@@ -28,7 +32,10 @@ export function createToolApiService(catalog:CatalogGateway) {
       }
       return response;
     },
-    details(article:number) { return catalog.findDetails(article); },
+    details(article:number,execution?:SearchExecution) {
+      execution?.remainingMs();
+      return catalog.findDetails(article,execution);
+    },
   };
 }
 export type ToolApiService=ReturnType<typeof createToolApiService>;

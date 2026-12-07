@@ -1,10 +1,12 @@
-import type {Pool, PoolClient} from "pg";
+import type {Pool,QueryResult,QueryResultRow} from "pg";
 import type {CategoryResolution} from "./category-resolution.types.js";
 import type {KeywordSearchEnvelope} from "./keyword-search.types.js";
 import type {ProductFacts} from "./product-facts.types.js";
 import type {ContractIssue, NormalizedToolSearchRequest} from "./tool-search.types.js";
 
-export type CatalogClient = Pick<PoolClient, "query">;
+export interface CatalogClient {
+  query<R extends QueryResultRow>(text:string,values?:unknown[]):Promise<QueryResult<R>>;
+}
 export type CatalogPool = Pick<Pool, "connect">;
 export type JsonValue = null | boolean | number | string | JsonValue[] | {[key: string]: JsonValue};
 export interface CatalogContentSection {

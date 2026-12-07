@@ -109,4 +109,4 @@ Commit 30–63 ด้านล่างเป็นเลขชุดงาน�
 7. ทุก API เพิ่ม schema/DTO และ error states ก่อนเชื่อม Frontend ใช้ sample data เฉพาะ fixture/preview/stories ที่ระบุชัด
 8. งานที่ต้องใช้ source/server/database จริงและยังขาดข้อมูล ให้บันทึกเงื่อนไขที่ต้องการ แล้วทำงานที่ไม่พึ่งส่วนนั้นตาม dependency
 
-สถานะปัจจุบัน **Commit 30 ผ่านตรวจในเครื่อง พร้อม review** ดู [รายงานผล](../progress/commit-30.md) ยังไม่เริ่ม Commit 31
+สถานะปัจจุบัน: [Commit 30](../progress/commit-30.md) อยู่ใน Git ที่ `b9eaf3e` แล้ว และ [Commit 31](../progress/commit-31.md) ผ่านตรวจในเครื่องรวม PostgreSQL แยก รอ review ยังไม่เริ่ม Commit 32
