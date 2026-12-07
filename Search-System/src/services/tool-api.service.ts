@@ -31,3 +31,4 @@ export function createToolApiService(catalog:CatalogGateway) {
     details(article:number) { return catalog.findDetails(article); },
   };
 }
+export type ToolApiService=ReturnType<typeof createToolApiService>;

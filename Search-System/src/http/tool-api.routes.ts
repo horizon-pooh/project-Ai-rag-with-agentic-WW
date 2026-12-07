@@ -1,7 +1,7 @@
 import {createHash,timingSafeEqual} from "node:crypto";
-import type {FastifyInstance,FastifyError} from "fastify";
+import type {FastifyPluginAsync,FastifyError} from "fastify";
 import type {ToolApiConfig} from "../config/tool-api.config.js";
-import {createToolApiService,type CatalogGateway} from "../services/tool-api.service.js";
+import type {ToolApiService} from "../services/tool-api.service.js";
 import {CatalogInputError,CatalogDataError} from "../types/catalog-read.types.js";
 import type {ContractIssue} from "../types/tool-search.types.js";
 import {searchRequestSchema} from "../schemas/search-request.schema.js";
@@ -9,6 +9,7 @@ import {searchResponseSchema} from "../schemas/search-response.schema.js";
 import {detailsResponseSchema,httpErrorSchema,validDetailsResponse} from "../schemas/tool-http.schema.js";
 import {validateToolSearchResponse} from "../validation/tool-search.validation.js";
 import {databaseErrorCode} from "../database/postgres.js";
+import {routeNotFound} from "./not-found.js";
 
 const emptyQuery={type:"object",additionalProperties:false,properties:{}};
 function validationIssues(error:Partial<FastifyError>):ContractIssue[] {
@@ -19,12 +20,9 @@ function validationIssues(error:Partial<FastifyError>):ContractIssue[] {
   return {path:(prefix+(v.instancePath??"")+suffix)||"/",code:v.keyword??"invalid_value",message:"Invalid request value"};
  });
 }
-export function registerToolApi(app:FastifyInstance,config:ToolApiConfig,catalog:CatalogGateway):void {
- const service=createToolApiService(catalog),digest=createHash("sha256").update(config.token).digest();
+export const toolApiPlugin:FastifyPluginAsync<{config:ToolApiConfig;service:ToolApiService}>=async(app,{config,service})=>{
+ const digest=createHash("sha256").update(config.token).digest();
  app.addHook("onRequest",async(request,reply)=>{
-  const path=request.url.split("?")[0]!;
-  const isApi=(request.routeOptions.config as {toolApi?:boolean}).toolApi || /^\/api(?:\/|$)/.test(path);
-  if(!isApi)return;
   reply.header("cache-control","no-store");
   const header=request.headers.authorization;
   const duplicates=request.raw.rawHeaders.filter((_,i)=>i%2===0 && request.raw.rawHeaders[i]!.toLowerCase()==="authorization").length;
@@ -45,14 +43,16 @@ export function registerToolApi(app:FastifyInstance,config:ToolApiConfig,catalog
   } else app.log.error({request_id:request.id,code:databaseErrorCode(error)},"Search request failed");
   return reply.code(statusCode).send({version:"1",request_id:request.id,status,issues});
  });
- app.post("/api/search",{config:{toolApi:true},schema:{body:searchRequestSchema,querystring:emptyQuery,
+ // Let unknown /api paths use this same auth hook before returning the v1 404.
+ app.setNotFoundHandler(routeNotFound);
+ app.post("/search",{schema:{body:searchRequestSchema,querystring:emptyQuery,
    response:{200:searchResponseSchema,400:searchResponseSchema,401:httpErrorSchema,409:searchResponseSchema,413:httpErrorSchema,415:httpErrorSchema,503:searchResponseSchema}}},async(request,reply)=>{
   const response=await service.search(request.body,request.id);
   if(!validateToolSearchResponse(response).valid)throw new CatalogDataError();
   const status=response.status==="invalid_request"?400:response.status==="constraint_conflict"?409:response.status==="search_unavailable"?503:200;
   return reply.code(status).send(response);
  });
- app.get<{Params:{article_id:string}}>("/api/products/:article_id",{config:{toolApi:true},schema:{
+ app.get<{Params:{article_id:string}}>("/products/:article_id",{schema:{
    params:{type:"object",additionalProperties:false,required:["article_id"],properties:{article_id:{type:"string",pattern:"^1[0-9]{5}$"}}},querystring:emptyQuery,
    response:{200:detailsResponseSchema,400:httpErrorSchema,401:httpErrorSchema,404:httpErrorSchema,503:httpErrorSchema}}},async(request,reply)=>{
   const details=await service.details(Number(request.params.article_id));
@@ -62,4 +62,4 @@ export function registerToolApi(app:FastifyInstance,config:ToolApiConfig,catalog
   if(!validDetailsResponse(response))throw new CatalogDataError();
   return reply.send(response);
  });
-}
+};

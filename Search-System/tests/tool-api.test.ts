@@ -15,6 +15,8 @@ import {validateToolSearchResponse} from "../src/validation/tool-search.validati
 import {validDetailsResponse} from "../src/schemas/tool-http.schema.js";
 import type {CatalogPool} from "../src/types/catalog-read.types.js";
 import type {CatalogGateway} from "../src/services/tool-api.service.js";
+import type {DatabaseIdentity} from "../src/database/postgres.js";
+import {createQueryEmbeddingCache} from "../src/embeddings/query-embedding-cache.js";
 
 const token="test-only-caller-token-abcdefghijklmnopqrstuvwxyz1234567890";
 const auth={authorization:"Bearer "+token};
@@ -131,7 +133,24 @@ test("authenticated Tool API end-to-end with SQL/RLS/real repository",async t=>{
     const r=await app.inject({method,url,headers:auth});assert.equal(r.statusCode,404);
    }
   });
-  await t.test("unknown API routes still require auth",async()=>assert.equal((await app.inject({method:"GET",url:"/api/unknown"})).statusCode,401));
+   await t.test("unknown API routes keep auth, no-store and the v1 404",async()=>{
+    const before=checkouts;
+    for(const url of ["/api","/api/","/api/unknown?limit=1","/api/nested/unknown"]){
+     const denied=await app.inject({method:"GET",url});
+     assert.equal(denied.statusCode,401,url);
+     assert.equal(denied.headers["www-authenticate"],"Bearer");
+     assert.equal(denied.headers["cache-control"],"no-store");
+     assert.equal(denied.json().request_id,denied.headers["x-request-id"]);
+     const missing=await app.inject({method:"GET",url,headers:auth});
+     assert.equal(missing.statusCode,404,url);
+     assert.equal(missing.headers["cache-control"],"no-store");
+     assert.deepEqual(missing.json(),{version:"1",request_id:missing.headers["x-request-id"],status:"not_found",
+      issues:[{path:"/",code:"route_not_found",message:"Route not found"}]});
+    }
+    const malformed=await app.inject({method:"POST",url:"/api/unknown",headers:{"content-type":"application/json"},payload:"{ broken"});
+    assert.equal(malformed.statusCode,401);
+    assert.equal(checkouts,before);
+   });
  }finally{await app.close();await db.close();await rm(directory,{recursive:true,force:true});}
 });
 
@@ -139,7 +158,95 @@ test("API defaults off, rejects missing token, and cannot run against mock catal
  assert.equal(readToolApiConfig({}),null);assert.throws(()=>readToolApiConfig({SEARCH_API_ENABLED:"yes"}));
  assert.throws(()=>readToolApiConfig({SEARCH_API_ENABLED:"true"}));assert.throws(()=>readToolApiConfig({SEARCH_API_ENABLED:"true",SEARCH_API_TOKEN:"short"}));
  assert.throws(()=>buildApp({database:null,api:{token},logger:false}),/requires PostgreSQL/);
- const app=buildApp({database:null,api:null,logger:false});try{assert.equal((await app.inject({method:"POST",url:"/api/search",payload:{query:"ทีวี"}})).statusCode,404);}finally{await app.close();}
+ const app=buildApp({database:null,api:null,logger:false});
+ try{
+  for(const [method,url] of [["GET","/api"],["GET","/api/unknown"],["POST","/api/search"],["GET","/api/products/100000"]] as const){
+   const response=await app.inject({method,url,...(method==="POST"?{payload:{query:"ทีวี"}}:{})});
+   assert.equal(response.statusCode,404,url);
+   assert.equal(response.json().issues[0].code,"route_not_found");
+   assert.equal(response.json().request_id,response.headers["x-request-id"]);
+   assert.equal(response.headers["www-authenticate"],undefined);
+   assert.equal(response.headers["cache-control"],undefined);
+  }
+ }finally{await app.close();}
+});
+
+const unusedCatalog:CatalogGateway={
+ async search(){throw new Error("Unexpected catalog call");},
+ async findDetails(){throw new Error("Unexpected catalog call");},
+};
+
+test("Search auth and error handling stay in the public API plugin",async()=>{
+ const app=buildApp({database:null,api:{token},catalog:unusedCatalog,logger:false});
+ app.register(async sibling=>{
+  sibling.get("/hello",async()=>({status:"hello"}));
+  sibling.get("/error",async()=>{throw new Error("sibling failure");});
+ },{prefix:"/admin/api/v1"});
+ try{
+  const health=await app.inject({url:"/health",headers:{"x-request-id":"client-id"}});
+  assert.deepEqual(health.json(),{status:"ok",service:"search-system"});
+  assert.notEqual(health.headers["x-request-id"],"client-id");
+  assert.equal(health.headers["cache-control"],undefined);
+  const hello=await app.inject({url:"/admin/api/v1/hello"});
+  assert.equal(hello.statusCode,200);
+  const error=await app.inject({url:"/admin/api/v1/error"});
+  assert.equal(error.statusCode,500);
+  assert.equal(error.json().message,"sibling failure");
+  assert.ok(error.headers["x-request-id"]);
+  assert.equal(error.headers["cache-control"],undefined);
+  for(const url of ["/outside","/apiary","/admin/api/v1/missing"]){
+   const missing=await app.inject({url});
+   assert.equal(missing.statusCode,404,url);
+   assert.equal(missing.json().issues[0].code,"route_not_found");
+   assert.equal(missing.headers["cache-control"],undefined);
+   assert.equal(missing.headers["www-authenticate"],undefined);
+  }
+ }finally{await app.close();}
+});
+
+for(const startupFails of [false,true]){
+ test(`app owns pool/cache cleanup once${startupFails?" even after startup failure":""}`,async()=>{
+  const events:string[]=[];
+  const cache=createQueryEmbeddingCache();
+  const app=buildApp({api:{token},catalog:unusedCatalog,logger:false,
+   database:{
+    async check(){
+     events.push("check");
+     if(startupFails)throw new Error("fixture database unavailable");
+     return {} as DatabaseIdentity;
+    },
+    async close(){events.push("pool.close");},
+   },
+   queryCache:{...cache,async close(){events.push("cache.close");await cache.close();}},
+  });
+  try{
+  if(startupFails)await assert.rejects(async()=>{await app.ready();},/fixture database unavailable/);
+   else{
+    await app.ready();
+    assert.equal((await app.inject({url:"/health"})).statusCode,200);
+   }
+  }finally{
+   await Promise.all([app.close(),app.close()]);
+  }
+  assert.deepEqual(events,["check","cache.close","pool.close"]);
+ });
+}
+
+test("pool still closes once if query cache cleanup fails",async()=>{
+ let cacheCloses=0,poolCloses=0;
+ const cache=createQueryEmbeddingCache();
+ const app=buildApp({api:{token},catalog:unusedCatalog,logger:false,
+  database:{async check(){return {} as DatabaseIdentity;},async close(){poolCloses++;}},
+  queryCache:{...cache,async close(){
+   cacheCloses++;
+   await cache.close();
+   throw new Error("fixture cache cleanup failed");
+  }},
+ });
+ await app.ready();
+ await assert.rejects(app.close(),/fixture cache cleanup failed/);
+ assert.equal(cacheCloses,1);
+ assert.equal(poolCloses,1);
 });
 for(const code of ["57014","ECONNREFUSED","28P01","CATALOG_DATA_INVALID"])
  test("database failure "+code+" becomes503 without secrets",async()=>{
