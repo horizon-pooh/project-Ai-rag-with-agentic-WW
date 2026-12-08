@@ -1,0 +1,66 @@
+export type Locale="en"|"th";
+
+const en={
+  monitor:"Monitor",search:"Search",data:"Data",system:"System",
+  overview:"Overview & System Health",logs:"System Logs",playground:"Playground",requests:"Requests",
+  catalog:"Products & Categories",transformation:"Transformation",aliases:"Aliases",configuration:"Configuration",
+  overviewIntro:"Readiness and recent search activity will appear here once monitoring is connected.",
+  logsIntro:"Inspect operational events and find related activity by request ID.",
+  playgroundIntro:"Prepare and edit a Search API request as JSON without sending it.",
+  requestsIntro:"Find past requests and inspect their execution and ranking when history is connected.",
+  catalogIntro:"Browse published products, category hierarchy and search documents.",
+  transformationIntro:"Track sync, transformation, embeddings and background jobs.",
+  aliasesIntro:"Review alias targets, sources and scope when the alias API is connected.",
+  configurationIntro:"Review search, database, caching, worker and deployment settings.",
+  navigation:"Console navigation",openNavigation:"Open navigation",closeNavigation:"Close navigation",
+  language:"Language",skip:"Skip to content",preview:"Development preview",workspace:"Workspace",
+  login:"Sign in",loginIntro:"The sign-in screen is reserved for the next authentication milestone.",
+  loginNotice:"This preview does not accept credentials or grant access to admin data.",
+  explore:"Explore the console preview",backToLogin:"Sign-in preview",
+  availability:"Service availability",unavailable:"Unavailable",loading:"Loading…",ready:"Available",
+  notConnected:"This screen is not connected to a live API in this preview.",
+  requestFailed:"The connected resource could not be loaded.",
+  noSample:"No live metrics or sample results are shown.",
+  api:"Search API",database:"Catalog database",embedding:"Embedding service",worker:"Background worker",
+  shortcuts:"Quick links",requestDraft:"Request JSON draft",draftHint:"Local draft only. Nothing is sent or stored after reload.",
+  loadExample:"Load example",response:"Response",responseHint:"No request was sent. Live execution is not available in this preview.",
+  requestFilter:"Filter by request ID",filterHint:"Local filter draft only. No history has been loaded.",
+  logFilter:"Filter events",logFilterHint:"Local filter draft only. No events have been loaded.",
+  clearFilter:"Clear filter",filterValue:"Filter text",
+  notFound:"Page not found",notFoundIntro:"This address does not point to a console screen.",toOverview:"Go to Overview",
+} as const;
+
+export type MessageKey=keyof typeof en;
+const th:Record<MessageKey,string>={
+  monitor:"ติดตามระบบ",search:"ค้นหา",data:"ข้อมูล",system:"ระบบ",
+  overview:"ภาพรวมและสถานะระบบ",logs:"บันทึกระบบ",playground:"ทดลอง API",requests:"คำขอ",
+  catalog:"สินค้าและหมวดหมู่",transformation:"จัดการข้อมูล",aliases:"ชื่อเรียก",configuration:"การตั้งค่า",
+  overviewIntro:"หน้านี้จะแสดงความพร้อมของระบบและกิจกรรมการค้นหาล่าสุดเมื่อเชื่อมระบบติดตามแล้ว",
+  logsIntro:"ตรวจเหตุการณ์ของระบบและค้นหากิจกรรมที่เกี่ยวข้องด้วยรหัสคำขอ",
+  playgroundIntro:"เตรียมและแก้ไขคำขอ Search API เป็น JSON โดยยังไม่ส่งคำขอ",
+  requestsIntro:"ค้นหาคำขอที่ผ่านมาและตรวจขั้นตอนการทำงานกับอันดับเมื่อเชื่อมประวัติแล้ว",
+  catalogIntro:"ดูสินค้าที่เผยแพร่ ลำดับชั้นหมวดหมู่ และเอกสารค้นหา",
+  transformationIntro:"ติดตามการซิงก์ การแปลงข้อมูล เวกเตอร์ และงานเบื้องหลัง",
+  aliasesIntro:"ตรวจเป้าหมาย ที่มา และขอบเขตของชื่อเรียกเมื่อเชื่อม API แล้ว",
+  configurationIntro:"ทบทวนการตั้งค่าการค้นหา ฐานข้อมูล แคช งานเบื้องหลัง และการติดตั้ง",
+  navigation:"เมนูคอนโซล",openNavigation:"เปิดเมนู",closeNavigation:"ปิดเมนู",
+  language:"ภาษา",skip:"ข้ามไปที่เนื้อหา",preview:"พรีวิวสำหรับพัฒนา",workspace:"พื้นที่ทำงาน",
+  login:"เข้าสู่ระบบ",loginIntro:"หน้าล็อกอินจริงจะเปิดใช้งานในขั้นเชื่อมระบบยืนยันตัวตน",
+  loginNotice:"พรีวิวนี้ไม่รับข้อมูลล็อกอินและไม่เปิดให้เข้าถึงข้อมูลผู้ดูแล",
+  explore:"ดูตัวอย่างคอนโซล",backToLogin:"ตัวอย่างหน้าเข้าสู่ระบบ",
+  availability:"ความพร้อมของบริการ",unavailable:"ยังไม่พร้อมใช้งาน",loading:"กำลังโหลด…",ready:"พร้อมใช้งาน",
+  notConnected:"หน้านี้ยังไม่ได้เชื่อม API จริงในพรีวิว",
+  requestFailed:"ไม่สามารถโหลดข้อมูลจากบริการที่เชื่อมอยู่",
+  noSample:"ไม่แสดงตัวชี้วัดจริงหรือผลลัพธ์จำลอง",
+  api:"Search API",database:"ฐานข้อมูลสินค้า",embedding:"บริการ Embedding",worker:"ตัวประมวลผลงาน",
+  shortcuts:"ทางลัด",requestDraft:"คำขอ JSON ฉบับร่าง",draftHint:"ฉบับร่างในหน้านี้เท่านั้น ไม่ส่งข้อมูลและไม่เก็บไว้หลังรีโหลด",
+  loadExample:"โหลดตัวอย่าง",response:"ผลตอบกลับ",responseHint:"ยังไม่ได้ส่งคำขอ พรีวิวนี้ยังเรียก API จริงไม่ได้",
+  requestFilter:"กรองตามรหัสคำขอ",filterHint:"ตัวกรองฉบับร่างในหน้านี้ ยังไม่ได้โหลดประวัติคำขอ",
+  logFilter:"กรองเหตุการณ์",logFilterHint:"ตัวกรองฉบับร่างในหน้านี้ ยังไม่ได้โหลดเหตุการณ์",
+  clearFilter:"ล้างตัวกรอง",filterValue:"ข้อความสำหรับกรอง",
+  notFound:"ไม่พบหน้า",notFoundIntro:"ที่อยู่นี้ไม่ได้ชี้ไปยังหน้าของคอนโซล",toOverview:"ไปหน้าภาพรวม",
+};
+
+export const isLocale=(value:unknown):value is Locale=>value==="en" || value==="th";
+export const translate=(locale:Locale,key:MessageKey):string=>(locale==="th"?th:en)[key];
+export type Translate=(key:MessageKey)=>string;
