@@ -1,6 +1,6 @@
 # Console Auth API v1
 
-Console ใช้ session cookie แยกจาก Bearer token ของ Public Search และปิดเป็นค่าเริ่มต้น (`CONSOLE_DATABASE_ENABLED=false`) ยังไม่มีหน้าจอหรือ route สำหรับสร้างบัญชีผ่าน HTTP
+Console ใช้ session cookie แยกจาก Bearer token ของ Public Search และปิดเป็นค่าเริ่มต้น (`CONSOLE_DATABASE_ENABLED=false`) ไม่มีหน้าจอหรือ route สำหรับสร้างบัญชีผ่าน HTTP หน้าเว็บล็อกอินผ่าน API เดียวกัน ดู [คู่มือ frontend สำหรับรัน local](../frontend/README.md)
 
 ## เปิดสำหรับการพัฒนา
 

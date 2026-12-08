@@ -1,14 +1,25 @@
-# Search-System Dev Console (Commit 34)
+# Search-System Dev Console
 
 โครงหน้า Dev Console แบบ React + TypeScript + Vite แยก `package.json` และ lockfile จาก Backend ใช้ Node.js 24
 
+## รันแบบ local
+
+ใช้ฐาน `search_console` **ทดสอบ** ตาม [คู่มือ Console Auth](../docs/console-auth.md) รัน migration และสร้างบัญชีแอดมิน แล้วตั้ง `.env.console.local` ให้เปิด Console และใช้ `CONSOLE_ORIGIN=http://127.0.0.1:5173` (ไม่มี `/` ต่อท้าย) จาก `Search-System/` รัน Backend โดยปิดการเชื่อมฐานสินค้า:
+
 ```bash
-cd Search-System/frontend
+HOST=127.0.0.1 PORT=3000 DATA_SOURCE=mock SEARCH_API_ENABLED=false \
+  node --env-file=.env.console.local --import tsx src/server.ts
+```
+
+จาก `Search-System/` เปิดอีก terminal สำหรับ frontend:
+
+```bash
+cd frontend
 npm ci
 npm run dev
 ```
 
-เปิด `http://localhost:5173/console/` (หรือพอร์ตที่ Vite แจ้ง) เพื่อดูหน้าทางเข้า แล้วกด **Explore the console preview** ไม่ต้องเปิด Search API, PostgreSQL หรือเซิร์ฟเวอร์จริง
+เปิด `http://127.0.0.1:5173/console/` โดยใช้ `127.0.0.1` ให้ตรงกับ origin Vite จะส่งเฉพาะ `/admin/api/v1` ไป Backend local ที่พอร์ต 3000 ตั้งค่า backend จากไฟล์ส่วนตัวเท่านั้น ไม่ส่ง credentials เข้า Vite และไม่ต้องเปิดเซิร์ฟเวอร์จริง หาก Backend ยังไม่พร้อม หน้า Console จะไม่เปิดเมนูและจะแสดงปุ่ม **ตรวจอีกครั้ง**
 
 ## เมนูและเส้นทาง
 
@@ -19,10 +30,10 @@ npm run dev
 | Data | Products & Categories (`/catalog`), Transformation (`/transformation`), Aliases (`/aliases`) |
 | System | Configuration (`/configuration`) |
 
-`/login` เป็นหน้าทางเข้า **พรีวิว** ไม่มีฟอร์มรับ credentials หรือการยืนยันตัวตน Deep link เปิดได้บน Vite และไม่แสดงข้อมูลจริง การต่อ session gate และ auth client เป็นงานของ Commit 36 ส่วนการเสิร์ฟ SPA ผ่าน Fastify ใน production เป็นงานของ Commit 61
+`/login` ใช้บัญชีผู้ดูแลจาก Backend จริง Deep link จะรอการตรวจ session ก่อนแสดงหน้า เมื่อ session หมดอายุ ให้ล็อกอินใหม่เพื่อกลับหน้าเดิม ไม่มีการส่ง mutation ซ้ำให้อัตโนมัติ การออกจากระบบด้วยตัวเองจะล้าง draft/filter และกลับ `/login` การเสิร์ฟ SPA ผ่าน Fastify ใน production เป็นงานของ Commit 61
 
 - สลับ EN/TH ได้จากแถบบนหรือหน้าทางเข้า ภาษาจะคงอยู่หลัง reload
-- Draft JSON และ draft filter คงอยู่ในหน่วยความจำขณะสลับภาษา/เปลี่ยนหน้า ไม่ถูกส่งหรือบันทึกหลัง reload
+- Draft JSON และ draft filter คงอยู่ในหน่วยความจำขณะสลับภาษา/เปลี่ยนหน้า และเมื่อบัญชีเดิมล็อกอินใหม่หลังหมดอายุ ไม่ถูกส่งหรือบันทึกหลัง reload
 - ขนาด ≥1200px ใช้ Sidebar เต็ม; 768–1199px ใช้ rail พร้อมปุ่มเปิดเมนู; ต่ำกว่า 768px ใช้ drawer และคอลัมน์เดียว ปิด drawer ด้วย Escape ได้
 - หน้าที่ไม่มี API adapter แสดง **Unavailable** ไม่แสดงข้อมูลจำลองเหมือนข้อมูลจริง `api-resource.ts` แยก Loading สำหรับ loader ที่กำลังทำงานและคืน Unavailable เมื่อเรียกไม่สำเร็จ
 
@@ -34,4 +45,4 @@ npm test
 npm run build
 ```
 
-ลองเปิด Overview → Playground กรอก JSON แล้วสลับภาษา จากนั้นเปิด Requests กรอก filter แล้วสลับภาษาอีกครั้ง ย่อจอเหลือ 390px เปิดเมนูด้วย Enter แล้วกด Escape หรือเลือกหน้าใหม่ `dist/` คือไฟล์สำหรับ deploy ภายหลัง ไม่ต้อง commit
+ลองเปิด `/console/playground` ก่อนล็อกอิน หลังเข้าสู่ระบบจะกลับไปที่ Playground พิมพ์ JSON แล้วสลับภาษา ย่อจอเหลือ 390px และเลือกออกจากระบบใน drawer `dist/` คือไฟล์สำหรับ deploy ภายหลัง ไม่ต้อง commit

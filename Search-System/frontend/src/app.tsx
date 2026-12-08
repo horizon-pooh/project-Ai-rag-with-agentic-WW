@@ -1,10 +1,13 @@
 import {useEffect,useState} from "react";
-import {ArrowRight,Braces,LockKeyhole,Search} from "lucide-react";
-import {Link,Navigate,Route,Routes} from "react-router-dom";
-import {Brand,LanguageSwitch,PageHeader,Panel,ResourceBadge,ResourceState,useResource} from "./components.tsx";
+import {ArrowRight,Braces,Search} from "lucide-react";
+import {Link,Navigate,Route,Routes,useLocation} from "react-router-dom";
+import {PageHeader,Panel,ResourceBadge,ResourceState,useResource} from "./components.tsx";
 import {ConsoleShell,PageIcon} from "./console-shell.tsx";
 import {isLocale,translate,type Locale,type MessageKey,type Translate} from "./i18n.ts";
 import {pages,type ConsolePage} from "./navigation.ts";
+import {AuthScreen,Login} from "./login.tsx";
+import {useConsoleSession} from "./use-console-session.ts";
+import {consoleReturnPath} from "./return-path.ts";
 
 const localeKey="search-console.locale";
 const sample='{\n  "query": "ทีวี",\n  "limit": 5\n}';
@@ -16,18 +19,6 @@ function initialLocale():Locale {
     if(isLocale(stored))return stored;
   } catch { /* Storage may be blocked in preview environments. */ }
   return "en";
-}
-
-function LoginPreview({locale,setLocale,t}:{locale:Locale;setLocale:(locale:Locale)=>void;t:Translate}){
-  return <main className="login-screen">
-    <div className="login-toolbar"><Brand/><LanguageSwitch locale={locale} setLocale={setLocale} t={t}/></div>
-    <section className="login-card">
-      <div className="login-mark"><LockKeyhole size={23} aria-hidden="true"/></div>
-      <PageHeader title={t("login")} description={t("loginIntro")} eyebrow={t("preview")}/>
-      <p className="login-notice">{t("loginNotice")}</p>
-      <Link to="/overview" className="button primary">{t("explore")}<ArrowRight size={17} aria-hidden="true"/></Link>
-    </section>
-  </main>;
 }
 
 function Overview({t}:{t:Translate}){
@@ -93,31 +84,55 @@ export function App(){
   const [draft,setDraft]=useState("");
   const [requestFilter,setRequestFilter]=useState("");
   const [logFilter,setLogFilter]=useState("");
+  const [draftOwner,setDraftOwner]=useState<string|null>(null);
+  const auth=useConsoleSession();
+  const {pathname,search,hash,state:routeState}=useLocation();
   const t:Translate=(key)=>translate(locale,key);
   useEffect(()=>{
     document.documentElement.lang=locale;
     try{localStorage.setItem(localeKey,locale);}catch{/* Language still works without storage. */}
   },[locale]);
-  const shell=(child:React.ReactNode)=><ConsoleShell t={t} locale={locale} setLocale={setLocale}>{child}</ConsoleShell>;
+  const admin=auth.state.status==="authenticated"?auth.state.session.admin:null;
+  useEffect(()=>{
+    if(admin && draftOwner!==admin.id){
+      setDraft("");setRequestFilter("");setLogFilter("");setDraftOwner(admin.id);
+    }
+  },[admin,draftOwner]);
+  const language={t,locale,setLocale};
+  if(auth.state.status==="checking" || auth.state.status==="unavailable")
+    return <AuthScreen {...language} status={auth.state.status} retry={auth.retry}/>;
+  if(auth.state.status==="signed_out"){
+    if(pathname!=="/login")return <Navigate to="/login" replace
+      state={auth.state.explicitLogout?null:{returnTo:consoleReturnPath(pathname+search+hash)}}/>;
+    return <Login {...language} expired={auth.state.expired} busy={auth.busy} authenticate={auth.login}/>;
+  }
+  if(pathname==="/login" || pathname==="/")
+    return <Navigate to={consoleReturnPath(routeState?.returnTo)} replace/>;
+
+  const {id,username}=auth.state.session.admin;
+  const ownsDrafts=draftOwner===id;
+  const logout=async()=>{
+    if(await auth.logout()){
+      setDraft("");setRequestFilter("");setLogFilter("");setDraftOwner(null);
+    }
+  };
   const content=(page:ConsolePage)=>{
     switch(page.id){
       case "overview":return <Overview t={t}/>;
-      case "playground":return <Playground t={t} draft={draft} setDraft={setDraft}/>;
-      case "requests":return <FilterPreview t={t} kind="requests" value={requestFilter} setValue={setRequestFilter}/>;
-      case "logs":return <FilterPreview t={t} kind="logs" value={logFilter} setValue={setLogFilter}/>;
+      case "playground":return <Playground t={t} draft={ownsDrafts?draft:""} setDraft={setDraft}/>;
+      case "requests":return <FilterPreview t={t} kind="requests" value={ownsDrafts?requestFilter:""} setValue={setRequestFilter}/>;
+      case "logs":return <FilterPreview t={t} kind="logs" value={ownsDrafts?logFilter:""} setValue={setLogFilter}/>;
       default:return <PendingPage t={t}/>;
     }
   };
-  return <Routes>
-    <Route path="/" element={<Navigate to="/login" replace/>}/>
-    <Route path="/login" element={<LoginPreview locale={locale} setLocale={setLocale} t={t}/>}/>
-    {pages.map(page=><Route key={page.id} path={page.path} element={shell(<>
+  return <ConsoleShell {...language} username={username} logout={logout} busy={auth.busy}><Routes>
+    {pages.map(page=><Route key={page.id} path={page.path} element={<>
       <PageHeader title={t(page.title)} description={t(page.intro)} eyebrow={t("workspace")}/>
       {content(page)}
-    </>)}/>)}
-    <Route path="*" element={shell(<>
+    </>}/>)}
+    <Route path="*" element={<>
       <PageHeader title={t("notFound")} description={t("notFoundIntro")}/>
       <Link className="button" to="/overview">{t("toOverview")}</Link>
-    </>)}/>
-  </Routes>;
+    </>}/>
+  </Routes></ConsoleShell>;
 }
