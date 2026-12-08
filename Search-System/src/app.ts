@@ -7,14 +7,17 @@ import {DEFAULT_SEARCH_DEADLINE_MS} from "./runtime/search-deadline.js";
 import {TOOL_AJV_OPTIONS} from "./validation/tool-search.validation.js";
 import {readConsoleDatabaseConfig} from "./config/console-database.config.js";
 import {readConsoleAuthConfig} from "./config/console-auth.config.js";
-import {createConsoleDatabase} from "./database/console-postgres.js";
+import {checkConsoleAuthDatabase,createConsoleDatabase} from "./database/console-postgres.js";
 import {createConsoleAuthStore} from "./repositories/console-auth.repository.js";
 import {consoleAuthPlugin,type ConsoleAuthOptions} from "./http/console-auth.routes.js";
+import {createDependencyProbe,type DependencyProbe} from "./runtime/dependency-readiness.js";
 
 export interface AppOptions extends SearchRuntimeOptions {
   logger?:boolean;
   searchDeadlineMs?:number;
   consoleAuth?:ConsoleAuthOptions|null;
+  modelProbe?:DependencyProbe;
+  readinessNow?:()=>number;
 }
 export function buildApp(options:AppOptions={}) {
  const deadlineMs=options.searchDeadlineMs??DEFAULT_SEARCH_DEADLINE_MS;
@@ -29,25 +32,27 @@ export function buildApp(options:AppOptions={}) {
  const consoleConfig=consoleDbConfig?readConsoleAuthConfig(process.env):null;
  const consoleDb=consoleDbConfig?createConsoleDatabase(consoleDbConfig,code=>app.log.error({code},"Idle Console database connection failed")):null;
  const consoleAuth=options.consoleAuth??(consoleDb && consoleConfig?
-  {config:consoleConfig,store:createConsoleAuthStore(consoleDb.pool)}:null);
- app.addHook("onReady",async()=>{
-  await runtime.check();
-  if(consoleDb){
-   await consoleDb.check();
-   const result=await consoleDb.pool.query<{installed:boolean}>(`SELECT to_regclass('search_console.admin_users') IS NOT NULL
-     AND to_regclass('search_console.admin_sessions') IS NOT NULL
-     AND to_regclass('search_console.admin_auth_audit') IS NOT NULL AS installed`);
-   if(!result.rows[0]?.installed)throw new Error("Apply Console auth migrations before starting Console");
-  }
- });
+   {config:consoleConfig,store:createConsoleAuthStore(consoleDb)}:null);
+ const probes=new AbortController();
+ const catalog=createDependencyProbe(runtime.checkCatalog,probes.signal,5_000,options.readinessNow);
+ const consoleDatabase=createDependencyProbe(consoleDb?()=>checkConsoleAuthDatabase(consoleDb):undefined,probes.signal,5_000,options.readinessNow);
+ const embedding=createDependencyProbe(options.modelProbe??runtime.checkModel,probes.signal,15_000,options.readinessNow);
+ app.addHook("onReady",()=>runtime.checkInjectedDatabase());
  app.addHook("onClose",async()=>{
+  probes.abort();
   try {await runtime.close();} finally {await consoleDb?.close();}
  });
  app.addHook("onRequest",async(request,reply)=>{reply.header("x-request-id",request.id);});
  app.setNotFoundHandler(routeNotFound);
  if(runtime.api && runtime.service)
   app.register(toolApiPlugin,{prefix:"/api",config:runtime.api,service:runtime.service,deadlineMs});
- if(consoleAuth)app.register(consoleAuthPlugin,{prefix:"/admin/api/v1",...consoleAuth});
+ if(consoleAuth)app.register(consoleAuthPlugin,{prefix:"/admin/api/v1",...consoleAuth,
+  readiness:()=>({catalog:catalog(),console:consoleDatabase(),embedding:embedding()})});
  app.get("/health",async()=>({status:"ok",service:"search-system"}));
+ app.get("/ready",async(_request,reply)=>{
+  const ready=Boolean(runtime.api && catalog().status==="ready");
+  return reply.header("cache-control","no-store").code(ready?200:503)
+    .send({status:ready?"ready":"not_ready",service:"search-system"});
+ });
  return app;
 }

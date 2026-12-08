@@ -8,7 +8,7 @@
 | Qwen3 embedding | `127.0.0.1:8081/v1` | Compose `embedding` |
 | PostgreSQL | `127.0.0.1:5432` | บน host เดิม |
 
-ทั้งสอง container ใช้ host networking, non-root UID/GID ของเจ้าของ config, root filesystem แบบ read-only และ `restart: "no"` หลัง reboot ต้องเปิดเอง API รอ embedding healthy ก่อนเริ่ม และยังใช้ startup gate/profile/fallback เดิม ไม่ restart embedding เมื่อ restart เฉพาะ API
+ทั้งสอง container ใช้ host networking, non-root UID/GID ของเจ้าของ config, root filesystem แบบ read-only และ `restart: "no"` หลัง reboot ต้องเปิดเอง API เริ่มได้โดยไม่รอ embedding healthy หรือ PostgreSQL ตอบ แต่ยังปฏิเสธ config ที่ไม่ถูกต้องและตรวจ identity ก่อนอ่านข้อมูล ไม่ restart embedding เมื่อ restart เฉพาะ API
 
 ## สิ่งที่ยืนยันแล้วและข้อจำกัด
 
@@ -149,7 +149,7 @@ dc logs --tail 50 embedding api
 curl --noproxy '*' --fail --max-time 5 http://100.116.20.59:3100/health
 ```
 
-ต้องผ่านทุกคำสั่ง หากส่วนใดล้มเหลวให้ rollback ไม่เปลี่ยนเป็น CPU, พอร์ต 3000, `0.0.0.0` หรือแก้ข้อมูลฐานเพื่อให้ผ่าน API startup gate ทดลอง embedding จริงและตรวจ profile แต่ `/health` ของแต่ละบริการเป็น liveness เท่านั้น หากโมเดลเสียภายหลัง API ใช้ fallback เดิม; Compose ไม่ restart บริการเมื่อ unhealthy เพราะกำหนด restart เป็น no
+ต้องผ่านทุกคำสั่งก่อนส่งมอบ ถ้า `/health` ผ่าน ให้ตรวจ `/ready` เพิ่มด้วย (`503` ครั้งแรกอาจหมายถึงกำลังตรวจฐาน ให้เรียกซ้ำหลัง probe จบ) และตรวจ embedding/profile ด้วย `server:check` ตามขั้นตอน release เพราะ `/ready` ยืนยันทางค้นหา keyword ไม่ได้ยืนยันว่า hybrid พร้อม หากโมเดลล่ม API ยังเริ่มและใช้ keyword fallback ได้ Compose healthcheck ของ API ยังคงตรวจ `/health` และ Compose ไม่ restart บริการเมื่อ unhealthy เพราะกำหนด restart เป็น no
 
 ## 6. ตรวจจากผู้เรียกและถอน unit เดิม
 

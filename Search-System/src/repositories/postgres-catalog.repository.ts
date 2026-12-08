@@ -9,21 +9,30 @@ import {readCatalogTransaction} from "../database/catalog-transaction.js";
 import type {SearchExecution} from "../runtime/search-deadline.js";
 
 /** One checked-out client, one snapshot; the caller owns pool creation, identity check and shutdown. */
-export function createPostgresCatalogRepository(pool: CatalogPool,options:{categorySemantic?:CategorySemanticEngine|null;productHybrid?:ProductHybridEngine|null}={}) {
+export function createPostgresCatalogRepository(pool: CatalogPool,options:{
+  categorySemantic?:CategorySemanticEngine|null;productHybrid?:ProductHybridEngine|null;
+  verify?:(client:CatalogClient)=>Promise<unknown>;
+}={}) {
+  function read<T>(action:(client:CatalogClient)=>Promise<T>,execution?:SearchExecution) {
+    return readCatalogTransaction(pool,async client=>{
+      await options.verify?.(client);
+      return action(client);
+    },execution);
+  }
   return {
     async search(input:unknown,execution?:SearchExecution):Promise<CatalogSearchSnapshot> {
-      const read=<T>(action:(client:CatalogClient)=>Promise<T>)=>readCatalogTransaction(pool,action,execution);
+      const snapshot=<T>(action:(client:CatalogClient)=>Promise<T>)=>read(action,execution);
       execution?.remainingMs();
       const parsed=parseToolSearchRequest(input);if(!parsed.valid)throw new CatalogInputError(parsed.issues);
       const semantic=options.categorySemantic;
-      const probe=semantic && !parsed.value.filters.category_ids ? await read(async client=>{
+      const probe=semantic && !parsed.value.filters.category_ids ? await snapshot(async client=>{
         const lexical=await resolveCategoryFilters(client,parsed.value.filters);
         return semantic.hasWork(lexical)?{lexical,state:await semantic.readiness(client)}:null;
       }):null;
       // Release the snapshot/connection BEFORE any model HTTP request, then revalidate in the final snapshot.
       const prepared=probe && semantic?await semantic.prepare(probe.lexical,probe.state,execution):null;
       const hybrid=options.productHybrid;
-      const hybridProbe=hybrid?.requested(parsed.value)?await read(async client=>{
+      const hybridProbe=hybrid?.requested(parsed.value)?await snapshot(async client=>{
         let scope=await resolveCategoryFilters(client,parsed.value.filters);
         if(prepared && semantic)scope=await semantic.resolve(client,scope,prepared);
         if(scope.status!=="resolved")return {scope,state:null};
@@ -31,7 +40,7 @@ export function createPostgresCatalogRepository(pool: CatalogPool,options:{categ
       }):null;
       if(hybridProbe && !hybridProbe.state)return {request:parsed.value,category_resolution:hybridProbe.scope,search:null,products:[]};
       const productPrepared=hybridProbe?.state && hybrid?await hybrid.prepare(hybridProbe.scope.category_ids,parsed.value,hybridProbe.state,execution):null;
-      return read(async client=>{
+      return snapshot(async client=>{
         let category_resolution=await resolveCategoryFilters(client,parsed.value.filters);
         if(prepared && semantic)category_resolution=await semantic.resolve(client,category_resolution,prepared);
         if(category_resolution.status!=="resolved")return {request:parsed.value,category_resolution,search:null,products:[]};
@@ -49,7 +58,7 @@ export function createPostgresCatalogRepository(pool: CatalogPool,options:{categ
       });
     },
     async findDetails(article:number,execution?:SearchExecution) {
-      assertArticle(article);return readCatalogTransaction(pool,client=>createProductFactsRepository(client).findDetails(article),execution);
+      assertArticle(article);return read(client=>createProductFactsRepository(client).findDetails(article),execution);
     },
   };
 }

@@ -109,4 +109,4 @@ Commit 30–63 ด้านล่างเป็นเลขชุดงาน�
 7. ทุก API เพิ่ม schema/DTO และ error states ก่อนเชื่อม Frontend ใช้ sample data เฉพาะ fixture/preview/stories ที่ระบุชัด
 8. งานที่ต้องใช้ source/server/database จริงและยังขาดข้อมูล ให้บันทึกเงื่อนไขที่ต้องการ แล้วทำงานที่ไม่พึ่งส่วนนั้นตาม dependency
 
-สถานะปัจจุบัน: [Commit 30](../progress/commit-30.md) อยู่ใน Git ที่ `b9eaf3e`, [Commit 31](../progress/commit-31.md) ที่ `f56d632`, [Commit 32](../progress/commit-32.md) ที่ `8a84876` และ [Commit 33](../progress/commit-33.md) ที่ `b9ae4f9` ส่วน [Commit 34](../progress/commit-34.md) ผ่านตรวจในเครื่องและ Chrome รอ review ยังไม่เริ่ม Commit 35
+สถานะปัจจุบัน: [Commit 30](../progress/commit-30.md) อยู่ใน Git ที่ `b9eaf3e`, [Commit 31](../progress/commit-31.md) ที่ `f56d632`, [Commit 32](../progress/commit-32.md) ที่ `8a84876`, [Commit 33](../progress/commit-33.md) ที่ `b9ae4f9` และ [Commit 34](../progress/commit-34.md) ที่ `b579902` ส่วน [Commit 35](../progress/commit-35.md) ผ่านตรวจในเครื่องและ PostgreSQL ทดสอบ รอ review ยังไม่เริ่ม Commit 36

@@ -13,6 +13,9 @@ import {checkConsoleIdentity,createConsoleDatabase} from "../src/database/consol
 import {migrateConsoleUp,planConsoleMigrations} from "../src/database/migrations.js";
 import {buildApp} from "../src/app.js";
 import {sessionHash} from "../src/services/console-credentials.js";
+import {createSearchDatabase} from "../src/database/postgres.js";
+import {createPostgresCatalogRepository} from "../src/repositories/postgres-catalog.repository.js";
+import {setTimeout as delay} from "node:timers/promises";
 
 const exec=promisify(execFile);
 const native=process.env.CONSOLE_DB_TEST_NATIVE==="1";
@@ -183,6 +186,14 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
           assert.notEqual(hash,token);
           const active=await app.inject({url:"/admin/api/v1/session",headers:{cookie}});
           assert.equal(active.statusCode,200);
+          await consoleAdmin.query("ALTER ROLE search_console_api BYPASSRLS");
+          try {
+            const suspended=await app.inject({url:"/admin/api/v1/session",headers:{cookie}});
+            assert.equal(suspended.statusCode,503);
+            assert.equal(suspended.json().status,"console_unavailable");
+            assert.equal((await app.inject({url:"/health"})).statusCode,200);
+          }finally{await consoleAdmin.query("ALTER ROLE search_console_api NOBYPASSRLS");}
+          assert.equal((await app.inject({url:"/admin/api/v1/session",headers:{cookie}})).statusCode,200);
           await consoleAdmin.query("UPDATE search_console.admin_sessions SET expires_at=now()-interval '1s' WHERE token_hash=$1",[hash]);
           assert.equal((await app.inject({url:"/admin/api/v1/session",headers:{cookie}})).statusCode,401);
           const second=await login(adminPassphrase);
@@ -198,6 +209,89 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
           assert.equal(audit.rows[2].request_id,first.headers["x-request-id"]);
           assert.equal(audit.rows[4].request_id,logout.headers["x-request-id"]);
         }finally{
+          try{await app?.close();}finally{
+            for(const [key,value] of Object.entries(previous)){
+              if(value===undefined)delete process.env[key];else process.env[key]=value;
+            }
+          }
+        }
+      });
+      await t.test("Console can start before its DB accepts connections and resume session checks without restart",async()=>{
+        const settings={CONSOLE_DATABASE_ENABLED:"true",CONSOLE_ORIGIN:"http://127.0.0.1:3000",NODE_ENV:"development",HOST:"127.0.0.1",
+          CONSOLE_DATABASE_URL:`postgresql://search_console_api@127.0.0.1:${port}/search_console`,CONSOLE_DATABASE_PASSWORD:apiPass};
+        const previous=Object.fromEntries(Object.keys(settings).map(key=>[key,process.env[key]]));
+        Object.assign(process.env,settings);
+        let app:ReturnType<typeof buildApp>|undefined;
+        await root.query("REVOKE CONNECT ON DATABASE search_console FROM search_console_api");
+        try {
+          app=buildApp({database:null,api:null,logger:false});
+          const session=()=>app!.inject({url:"/admin/api/v1/session",headers:{cookie:"search_console_dev="+"s".repeat(43)}});
+          assert.equal((await app.inject({url:"/health"})).statusCode,200);
+          assert.equal((await session()).statusCode,503);
+          await root.query("GRANT CONNECT ON DATABASE search_console TO search_console_api");
+          assert.equal((await session()).statusCode,401); // DB recovered; fixture token is not registered.
+        } finally {
+          try{await root.query("GRANT CONNECT ON DATABASE search_console TO search_console_api");await app?.close();}
+          finally {
+            for(const [key,value] of Object.entries(previous)){
+              if(value===undefined)delete process.env[key];else process.env[key]=value;
+            }
+          }
+        }
+      });
+      await t.test("catalog rejects a wrong live identity before product SQL and recovers after DB access returns",async()=>{
+        const token="a".repeat(43);
+        const dbConfig={host:"127.0.0.1",port,user:"search_api" as const,database:"supabase_db_product" as const,password:catalogPass,max:1};
+        const db=createSearchDatabase(dbConfig);
+        const repo=createPostgresCatalogRepository(db.pool,{verify:db.verify});
+        await assert.rejects(repo.findDetails(100000),{code:"CATALOG_DB_IDENTITY_INVALID"});
+        await db.close();
+        await root.query("CREATE ROLE catalog_search_reader; GRANT catalog_search_reader TO search_api");
+        await catalog.query(`CREATE SCHEMA catalog_search;
+          CREATE FUNCTION catalog_search.search_products_keyword(text[],jsonb) RETURNS jsonb LANGUAGE sql AS 'SELECT NULL::jsonb';
+          CREATE FUNCTION catalog_search.category_id_scope(text[]) RETURNS jsonb LANGUAGE sql AS 'SELECT NULL::jsonb';
+          GRANT USAGE ON SCHEMA catalog_search TO search_api;
+          REVOKE CREATE ON SCHEMA public FROM PUBLIC`);
+        const settings={DATA_SOURCE:"postgres",SEARCH_DATABASE_URL:`postgresql://search_api@127.0.0.1:${port}/supabase_db_product`,
+          SEARCH_DATABASE_PASSWORD:catalogPass};
+        const previous=Object.fromEntries(Object.keys(settings).map(key=>[key,process.env[key]]));
+        Object.assign(process.env,settings);
+        let app:ReturnType<typeof buildApp>|undefined,now=0;
+        const waitForReadiness=async(status:"ready"|"not_ready")=>{
+          const end=performance.now()+2_000;
+          while(performance.now()<end){
+            if((await app!.inject({url:"/ready"})).json().status===status)return;
+            await delay(15);
+            now+=5_001;
+          }
+          assert.fail(`Catalog readiness did not become ${status}`);
+        };
+        try {
+          await root.query("REVOKE CONNECT ON DATABASE supabase_db_product FROM search_api");
+          app=buildApp({api:{token},consoleAuth:null,logger:false,readinessNow:()=>now});
+          assert.equal((await app.inject({url:"/health"})).statusCode,200);
+          assert.equal((await app.inject({url:"/ready"})).statusCode,503);
+          // An actual Search request while CONNECT is denied must be sanitized.
+          const details=()=>app!.inject({url:"/api/products/100000",headers:{authorization:`Bearer ${token}`}});
+          assert.equal((await details()).json().status,"search_unavailable");
+          await root.query("GRANT CONNECT ON DATABASE supabase_db_product TO search_api");
+          now=10_000;
+          // Let any first-flight result finish before advancing the probe clock again.
+          await waitForReadiness("ready");
+          await root.query("ALTER ROLE search_api BYPASSRLS");
+          try {assert.equal((await details()).json().status,"search_unavailable");}
+          finally {await root.query("ALTER ROLE search_api NOBYPASSRLS");}
+          await root.query("REVOKE CONNECT ON DATABASE supabase_db_product FROM search_api");
+          await root.query(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+            WHERE datname='supabase_db_product' AND usename='search_api'`);
+          assert.equal((await details()).statusCode,503);
+          now+=16_000;
+          await waitForReadiness("not_ready");
+          await root.query("GRANT CONNECT ON DATABASE supabase_db_product TO search_api");
+          now+=10_000;
+          await waitForReadiness("ready");
+        } finally {
+          await root.query("GRANT CONNECT ON DATABASE supabase_db_product TO search_api");
           try{await app?.close();}finally{
             for(const [key,value] of Object.entries(previous)){
               if(value===undefined)delete process.env[key];else process.env[key]=value;

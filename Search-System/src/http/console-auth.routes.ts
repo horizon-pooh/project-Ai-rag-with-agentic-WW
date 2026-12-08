@@ -5,6 +5,7 @@ import type {ConsoleAuthStore,ConsoleSession} from "../repositories/console-auth
 import {objectSchema} from "../schemas/contract-schema.helpers.js";
 import {ADMIN_SECRET,ADMIN_USERNAME,csrfToken,newSessionToken,sessionHash,validCsrf,verifyAdminPassword} from "../services/console-credentials.js";
 import {routeNotFound} from "./not-found.js";
+import type {DependencyState} from "../runtime/dependency-readiness.js";
 
 export interface ConsoleAuthOptions {
   config:ConsoleAuthConfig;
@@ -21,6 +22,13 @@ const sessionSchema=objectSchema({...envelope,status:{const:"ok"},
   admin:objectSchema({id:{type:"string",maxLength:36},username:{type:"string",pattern:ADMIN_USERNAME.source}}),
   expires_at:{type:"string",maxLength:32},csrf_token:{type:"string",pattern:ADMIN_SECRET.source}});
 const okSchema=objectSchema({...envelope,status:{const:"ok"}});
+const dependencySchema=objectSchema({
+  status:{enum:["disabled","checking","ready","unavailable"]},
+  checked_at:{anyOf:[{type:"string",maxLength:32},{type:"null"}]},
+  reason:{enum:["identity_invalid","schema_unavailable","check_failed"]},
+},["status","checked_at"]);
+const readinessSchema=objectSchema({...envelope,status:{enum:["ready","degraded","checking"]},
+  dependencies:objectSchema({catalog:dependencySchema,console:dependencySchema,embedding:dependencySchema})});
 
 function errorResponse(request:FastifyRequest,reply:FastifyReply,statusCode:number,status:string) {
   return reply.code(statusCode).send({version:"1",request_id:request.id,status});
@@ -53,7 +61,8 @@ function loginThrottle() {
   };
 }
 
-export const consoleAuthPlugin:FastifyPluginAsync<ConsoleAuthOptions>=async(app,{config,store})=>{
+type ReadinessSnapshot=Record<"catalog"|"console"|"embedding",DependencyState>;
+export const consoleAuthPlugin:FastifyPluginAsync<ConsoleAuthOptions & {readiness:()=>ReadinessSnapshot}>=async(app,{config,store,readiness})=>{
   const cookieName=config.secureCookies?"__Host-search_console":"search_console_dev",claimLogin=loginThrottle();
   const cookie=(value:string,maxAge:number)=>
     `${cookieName}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${config.secureCookies?"; Secure":""}`;
@@ -101,6 +110,15 @@ export const consoleAuthPlugin:FastifyPluginAsync<ConsoleAuthOptions>=async(app,
     const auth=await authenticated(request);
     if(!auth)return errorResponse(request,reply,401,"unauthorized");
     return reply.send(sessionResponse(request,auth.session,auth.token));
+  });
+
+  app.get("/readiness",{schema:{querystring:emptyQuery,response:{200:readinessSchema,...errors}}},async(request,reply)=>{
+    if(!await authenticated(request))return errorResponse(request,reply,401,"unauthorized");
+    const dependencies=readiness();
+    const states=Object.values(dependencies);
+    const status=states.some(state=>state.status==="unavailable")?"degraded":
+      states.some(state=>state.status==="checking")?"checking":"ready";
+    return reply.send({version:"1",request_id:request.id,status,dependencies});
   });
 
   app.post("/logout",{onRequest:sameOrigin,schema:{querystring:emptyQuery,response:{200:okSchema,...errors}}},async(request,reply)=>{

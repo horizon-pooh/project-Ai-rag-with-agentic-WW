@@ -46,7 +46,7 @@ REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 
 ## เตรียม config ฝั่ง runtime
 
-[`.env.console.example`](../.env.console.example) แสดงตัวแปรของ runtime เท่านั้น ค่าเริ่มต้น `CONSOLE_DATABASE_ENABLED=false` เมื่อเปิด Fastify จะตรวจ identity และ schema ของ Console ก่อนรับงาน พร้อมปิด pool ของ Console ตอน shutdown แยกจาก pool สินค้า ดู [ขั้นตอน bootstrap และเปิด API](console-auth.md)
+[`.env.console.example`](../.env.console.example) แสดงตัวแปรของ runtime เท่านั้น ค่าเริ่มต้น `CONSOLE_DATABASE_ENABLED=false` เมื่อเปิด ระบบจะตรวจ identity ก่อนใช้ connection ทำงาน และตรวจ schema ใน readiness โปรเซสเริ่มได้แม้ฐาน Console ยังไม่พร้อม และปิด pool ของ Console แยกจาก pool สินค้า ดู [ขั้นตอน bootstrap และเปิด API](console-auth.md)
 
 ## ทดสอบโดยไม่ใช้เซิร์ฟเวอร์จริง
 

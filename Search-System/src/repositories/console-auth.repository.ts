@@ -19,7 +19,13 @@ async function audit(client:QueryClient,event:AuditEvent,userId:string|null,requ
     [event,userId,requestId]);
 }
 
-export function createConsoleAuthStore(pool:Pick<Pool,"connect"|"query">):ConsoleAuthStore {
+export function createConsoleAuthStore(pool:Pick<Pool,"connect">):ConsoleAuthStore {
+  async function read<T>(work:(client:PoolClient)=>Promise<T>):Promise<T> {
+    const client=await pool.connect();
+    let success=false;
+    try {const result=await work(client);success=true;return result;}
+    finally {client.release(!success);}
+  }
   async function transaction<T>(work:(client:PoolClient)=>Promise<T>):Promise<T> {
     const client=await pool.connect();
     let discard=false;
@@ -37,17 +43,17 @@ export function createConsoleAuthStore(pool:Pick<Pool,"connect"|"query">):Consol
 
   return {
     async findAdmin(username) {
-      return (await pool.query<ConsoleAdmin & {passwordHash:string}>(
+      return read(async client=>(await client.query<ConsoleAdmin & {passwordHash:string}>(
         'SELECT id,username,password_hash AS "passwordHash" FROM search_console.admin_users WHERE username=$1 AND enabled',
-        [username])).rows[0]??null;
+        [username])).rows[0]??null);
     },
-    async findSession(hash) {
-      const row=(await pool.query<ConsoleAdmin & {expires_at:Date}>(`
+    findSession:hash=>read(async client=>{
+      const row=(await client.query<ConsoleAdmin & {expires_at:Date}>(`
         SELECT a.id,a.username,s.expires_at FROM search_console.admin_sessions s
         JOIN search_console.admin_users a ON a.id=s.user_id
         WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>now() AND a.enabled`,[hash])).rows[0];
       return row?{admin:{id:row.id,username:row.username},expiresAt:row.expires_at.toISOString()}:null;
-    },
+    }),
     beginSession(userId,hash,previousHash,requestId) {
       return transaction(async client=>{
         const admin=(await client.query<ConsoleAdmin>(
@@ -68,7 +74,7 @@ export function createConsoleAuthStore(pool:Pick<Pool,"connect"|"query">):Consol
         if(row)await audit(client,"logout",row.user_id,requestId);
       });
     },
-    recordFailure(requestId){return audit(pool,"login_failure",null,requestId);},
+    recordFailure(requestId){return read(client=>audit(client,"login_failure",null,requestId));},
   };
 }
 

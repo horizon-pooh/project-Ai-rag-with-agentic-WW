@@ -1,4 +1,4 @@
-import {Pool,type ClientBase,type PoolConfig} from "pg";
+import {Pool,type ClientBase,type PoolClient,type PoolConfig} from "pg";
 import {CONSOLE_API_ROLE,CONSOLE_DATABASE,CONSOLE_MIGRATOR_ROLE} from "../config/console-database.config.js";
 import {databaseErrorCode} from "./postgres.js";
 
@@ -48,15 +48,33 @@ export function createConsoleDatabase(config:PoolConfig,onIdleError:(code:string
   const pool=new Pool(config);
   pool.on("error",error=>onIdleError(databaseErrorCode(error)));
   let closing:Promise<void>|undefined;
+  const verify=(client:PoolClient)=>checkConsoleIdentity(client,"runtime");
   return {
     pool,
+    async connect() {
+      const client=await pool.connect();
+      try {await verify(client);return client;}
+      catch(error){client.release(true);throw error;}
+    },
     async check() {
       const client=await pool.connect();
       // Reject before handing an unverified identity back to the pool.
       let verified=false;
-      try { const identity=await checkConsoleIdentity(client,"runtime");verified=true;return identity; }
+      try { const identity=await verify(client);verified=true;return identity; }
       finally { client.release(!verified); }
     },
     close() { return closing??=pool.end(); },
   };
+}
+
+export async function checkConsoleAuthDatabase(database:Pick<ReturnType<typeof createConsoleDatabase>,"connect">) {
+  const client=await database.connect();
+  let ready=false;
+  try {
+    const result=await client.query<{installed:boolean}>(`SELECT to_regclass('search_console.admin_users') IS NOT NULL
+      AND to_regclass('search_console.admin_sessions') IS NOT NULL
+      AND to_regclass('search_console.admin_auth_audit') IS NOT NULL AS installed`);
+    if(!result.rows[0]?.installed)throw Object.assign(new Error("Apply Console auth migrations"),{code:"CONSOLE_SCHEMA_UNAVAILABLE"});
+    ready=true;
+  } finally {client.release(!ready);}
 }

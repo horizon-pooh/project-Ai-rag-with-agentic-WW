@@ -59,7 +59,8 @@ export async function readCatalogTransaction<T>(pool:CatalogPool,action:(client:
     if(!released && !execution?.signal.aborted){
       // pg's client-side read timeout is not a SQL cancel. Discard rather than
       // enqueueing ROLLBACK behind a query the driver has stopped waiting for.
-      destroy=error instanceof Error && error.message==="Query read timeout";
+      destroy=error instanceof Error && (error.message==="Query read timeout" ||
+        ("code" in error && error.code==="CATALOG_DB_IDENTITY_INVALID"));
       if(!destroy){try {await client.query("ROLLBACK");}catch{destroy=true;}}
     }
     execution?.remainingMs();

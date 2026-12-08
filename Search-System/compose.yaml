@@ -8,9 +8,6 @@ services:
     network_mode: host
     restart: "no"
     user: "${SEARCH_API_UID:?Set config owner UID}:${SEARCH_API_GID:?Set config owner GID}"
-    depends_on:
-      embedding:
-        condition: service_healthy
     environment:
       NODE_ENV: production
       SEARCH_SERVER_CONFIG: /run/search-config/api.json

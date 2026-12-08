@@ -16,5 +16,5 @@ try {
   process.exit(1);
 }
 
-// Preserve the existing read-only DB/model startup gate and signal handling.
+// Keep config validation hard; dependency checks recover after process startup.
 await import("../dist/scripts/start-server-release.js");

@@ -21,7 +21,7 @@ Console ใช้ session cookie แยกจาก Bearer token ของ Publi
    node --env-file=.env.console.local --import tsx src/server.ts
    ```
 
-HTTPS เป็นข้อกำหนดสำหรับ production; HTTP ใช้ได้เฉพาะ dev ที่ทั้ง origin และ binding เป็น loopback เท่านั้น API จะไม่พร้อมเริ่มหากเปิด Console แต่ฐานหรือ migration ไม่พร้อม ยังไม่แก้ deployment/Compose ในรอบนี้
+HTTPS เป็นข้อกำหนดสำหรับ production; HTTP ใช้ได้เฉพาะ dev ที่ทั้ง origin และ binding เป็น loopback เท่านั้น ถ้าฐาน Console ใช้ไม่ได้หรือ migration ยังไม่ครบ โปรเซสยังเริ่มได้ แต่ login/session ตอบ `503` เมื่อไม่สามารถยืนยันกับฐาน การตั้งค่าการ mount credentials ของ Console ใน release ยังอยู่ Commit 60
 
 ## สัญญา API
 
@@ -30,6 +30,7 @@ HTTPS เป็นข้อกำหนดสำหรับ production; HTTP �
 | `POST /admin/api/v1/login` | `Origin` ตรงกับ config และ JSON `{"username":"…","password":"…"}` | `200` + session cookie ใหม่; หากมี session เดิมใน cookie จะ revoke |
 | `GET /admin/api/v1/session` | cookie ที่ยังใช้งานได้ | `200` + `admin`, `expires_at`, `csrf_token` |
 | `POST /admin/api/v1/logout` | cookie ที่ยังใช้งานได้, `Origin` ตรง และ `X-CSRF-Token` จาก login หรือ session | `200`, revoke session ในฐานและลบ cookie |
+| `GET /admin/api/v1/readiness` | cookie ที่ยังใช้งานได้ | `200` + สถานะราย dependency; ดู [Readiness](readiness.md) |
 
 Login คืน `admin`, `expires_at` และ `csrf_token` เหมือน session ทุกผลลัพธ์มี `version`, `request_id`, `status` และไม่ให้ cache เก็บ response ตัวอย่างสถานะ `401 invalid_credentials` ไม่บอกว่าชื่อผู้ใช้มีจริงหรือไม่, `401 unauthorized` คือ session ใช้ไม่ได้, `403 forbidden` คือ origin หรือ CSRF ไม่ผ่าน และ `429 rate_limited` มี `Retry-After`
 
