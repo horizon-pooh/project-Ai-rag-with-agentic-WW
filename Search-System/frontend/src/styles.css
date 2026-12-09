@@ -198,6 +198,11 @@ svg { flex: none; }
 .catalog-path li+li::before { content: "›"; margin-inline-end: 8px; color: var(--muted); }
 .catalog-evidence { padding-inline-start: 20px; }
 .catalog-evidence li+li { margin-top: 8px; }
+.job-fields { min-inline-size: 0; margin: 12px 0 0; padding: 0; border: 0; }
+.job-fields[hidden] { display: none; }
+.job-write { margin-block: 14px; }
+.job-history { list-style: none; padding: 0; overflow-wrap: anywhere; }
+.job-history li { padding-block: 8px; border-top: 1px solid var(--border); }
 @media (max-width: 1000px) {
   .log-panels { grid-template-columns: minmax(0,1fr); }
 }
