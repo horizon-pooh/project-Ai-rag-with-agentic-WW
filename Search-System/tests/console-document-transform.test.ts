@@ -10,13 +10,14 @@ import {pgcrypto} from "@electric-sql/pglite/contrib/pgcrypto";
 import type {PoolClient} from "pg";
 import {consoleAuthPlugin} from "../src/http/console-auth.routes.js";
 import {createDocumentTransformRepository} from "../src/repositories/console-document-transform.repository.js";
+import {createConsoleAliasRepository} from "../src/repositories/console-aliases.repository.js";
 import {registerEmbeddingModel} from "../src/repositories/embedding-backfill.repository.js";
 import type {EmbeddingProfile} from "../src/embeddings/embedding.types.js";
 import {csrfToken,sessionHash} from "../src/services/console-credentials.js";
 import {sha256,type DemoProductDocument} from "../src/services/demo-product-document.js";
 import {TOOL_AJV_OPTIONS} from "../src/validation/tool-search.validation.js";
 
-test("Console Transform reviews raw facts, writes only approved documents and invalidates only changed embedding inputs",async()=>{
+test("Console Transform reviews documents and administrator aliases stay scoped and audited",async t=>{
   const bootstrap=new PGlite();
   let image:Blob;
   try {
@@ -25,10 +26,10 @@ test("Console Transform reviews raw facts, writes only approved documents and in
   } finally {await bootstrap.close();}
   const db=new PGlite({database:"supabase_db_product",loadDataDir:image,extensions:{vector,pg_trgm,pgcrypto}});
   let released=Promise.resolve();
-  const documentTransform=createDocumentTransformRepository({
+  const catalogAs=(role:"search_document_transform"|"search_alias_admin")=>({
     async connect() {
       await released;
-      await db.exec("SET SESSION AUTHORIZATION search_document_transform");
+      await db.exec(`SET SESSION AUTHORIZATION ${role}`);
       return {
         async query(sql:string,values?:unknown[]) {
           const result=await db.query(sql,values);
@@ -43,10 +44,12 @@ test("Console Transform reviews raw facts, writes only approved documents and in
       } as unknown as PoolClient;
     },
   });
+  const documentTransform=createDocumentTransformRepository(catalogAs("search_document_transform"));
+  const aliases=createConsoleAliasRepository(catalogAs("search_alias_admin"));
   const token="a".repeat(43),otherToken="b".repeat(43),origin="http://127.0.0.1:3000";
   const session={admin:{id:randomUUID(),username:"fixture-admin"},expiresAt:new Date(Date.now()+300_000).toISOString()};
   const app=Fastify({ajv:{customOptions:TOOL_AJV_OPTIONS},genReqId:()=>randomUUID()});
-  app.register(consoleAuthPlugin,{prefix:"/admin/api/v1",config:{origin,secureCookies:false},documentTransform,
+  app.register(consoleAuthPlugin,{prefix:"/admin/api/v1",config:{origin,secureCookies:false},documentTransform,aliases,
     readiness:()=>({catalog:{status:"disabled",checked_at:null},console:{status:"disabled",checked_at:null},embedding:{status:"disabled",checked_at:null}}),
     catalogInspection:{deadlineMs:1000},playground:{service:null,deadlineMs:1000},
     store:{async findAdmin(){return null;},async beginSession(){return null;},async endSession(){},async recordFailure(){},
@@ -79,16 +82,20 @@ test("Console Transform reviews raw facts, writes only approved documents and in
     await db.exec("CREATE SCHEMA extensions;CREATE EXTENSION vector WITH SCHEMA extensions;CREATE EXTENSION pgcrypto WITH SCHEMA extensions;CREATE EXTENSION pg_trgm WITH SCHEMA extensions");
     for(const file of ["metadata.sql","category-resolution.sql","typed-filters.sql","keyword-products.sql","catalog-facts.sql","embedding-storage.sql"])
       await db.exec(await readFile(`tests/fixtures/${file}`,"utf8"));
-    for(const file of ["0001_search_reader_access.sql","0007_embedding_storage_access.sql"]){
+    for(const file of ["0001_search_reader_access.sql","0002_metadata_helpers.sql","0003_category_resolution.sql",
+      "0004_typed_filter_resolution.sql","0007_embedding_storage_access.sql","0012_administrator_aliases.sql"]){
       const [up]= (await readFile(`migrations/${file}`,"utf8")).split("-- Down Migration");
       await db.exec(up!);
     }
     await db.exec(`CREATE ROLE search_document_transform LOGIN;
       GRANT catalog_search_reader TO search_document_transform;
+      CREATE ROLE search_alias_admin LOGIN;
+      GRANT catalog_search_reader TO search_alias_admin;
       DELETE FROM product_search_documents WHERE product_id=100001;
       UPDATE products SET is_mock=false WHERE id=100002;
       UPDATE categories SET aliases=ARRAY['แอดมินทดสอบ','ชื่อเดิม'] WHERE id='TV0108';`);
     await db.exec(await readFile("docs/document-transform-demo-setup.sql","utf8"));
+    await db.exec(await readFile("docs/alias-demo-setup.sql","utf8"));
     await db.exec("SET SESSION AUTHORIZATION search_document_transform");
     try {
       await assert.rejects(db.exec("UPDATE public.products SET price=0"),{code:"42501"});
@@ -163,6 +170,66 @@ test("Console Transform reviews raw facts, writes only approved documents and in
     assert.ok(content.items[0].changed_fields.includes("content_hash"));
     assert.equal((await call("apply",{preview_token:content.preview_token})).json().changed,1);
     assert.equal(await vectorStatus(),"stale");
+
+    await t.test("alias CRUD merges legacy read-only labels with scoped administrator labels and records revisions",async()=>{
+      const base="/admin/api/v1/aliases";
+      async function aliasCall(path:string,body?:object,csrf=csrfToken(token)) {
+        const result=await app.inject({method:body?"POST":"GET",url:base+path,payload:body,
+          headers:{origin,cookie:`search_console_dev=${token}`,"x-csrf-token":csrf}});
+        await released;
+        return result;
+      }
+      const scope={category_id:"TV0108",attribute_id:null};
+      const listed=await aliasCall("?category_id=TV0108");
+      assert.equal(listed.statusCode,200,listed.body);
+      assert.deepEqual(listed.json().items,[]);
+      assert.ok(listed.json().legacy.some((item:{origin:string;label:string})=>item.origin==="legacy" && item.label==="ชื่อเพิ่มเติม"));
+      assert.equal((await aliasCall("",{...scope,label:"คำทดสอบ"},"bad")).statusCode,403);
+      assert.equal((await aliasCall("",{...scope,label:"ชื่อเพิ่มเติม"})).statusCode,409);
+      assert.equal((await aliasCall("",{...scope,label:"  XY0001 "})).statusCode,400);
+      const metadataBefore=(await db.query("SELECT catalog_search.metadata_version() AS version")).rows[0];
+      const created=await aliasCall("",{...scope,label:" Demo    Alias "});
+      assert.equal(created.statusCode,201,created.body);
+      const alias=created.json().alias;
+      assert.equal(alias.normalized,"demo alias");
+      assert.notDeepEqual((await db.query("SELECT catalog_search.metadata_version() AS version")).rows[0],metadataBefore);
+      assert.equal((await aliasCall("",{...scope,label:"demo alias"})).statusCode,409);
+      const {rows:[candidate]}=await db.query(`SELECT category_id,match_source,match_kind
+        FROM catalog_search.category_candidates('DEMO alias')`);
+      assert.deepEqual(candidate,{category_id:"TV0108",match_source:"alias",match_kind:"exact"});
+
+      const keyword=(await call("preview",{article_ids:[100000]})).json().items[0];
+      assert.deepEqual(keyword.raw.administrator_aliases,[" Demo    Alias "]);
+      assert.ok(keyword.raw.category_aliases.includes("ชื่อเพิ่มเติม"));
+      assert.deepEqual(keyword.changed_fields,["keyword_text"]);
+
+      const updated=await aliasCall(`/${alias.id}/edit`,{version:1,label:"ชื่อเรียกใหม่"});
+      assert.equal(updated.statusCode,200,updated.body);
+      assert.equal(updated.json().alias.version,2);
+      assert.equal((await aliasCall(`/${alias.id}/edit`,{version:1,label:"stale edit"})).statusCode,409);
+      await db.exec("UPDATE products SET price=1 WHERE id=100000");
+      assert.equal((await aliasCall("?category_id=TV0108")).json().items[0].label,"ชื่อเรียกใหม่");
+      assert.equal((await aliasCall(`/${alias.id}/deactivate`,{version:2})).json().alias.active,false);
+      assert.equal((await db.query("SELECT * FROM catalog_search.category_label_matches('ชื่อเรียกใหม่')")).rows.length,0);
+      const history=await aliasCall(`/${alias.id}/events`);
+      assert.equal(history.statusCode,200,history.body);
+      assert.deepEqual(history.json().events.map(({operation,version}:{operation:string;version:number})=>[operation,version]),
+        [["deactivate",3],["edit",2],["create",1]]);
+      assert.ok(history.json().events.every((event:{actor_id:string})=>event.actor_id===session.admin.id));
+
+      const attribute=await aliasCall("",{category_id:"TV0108",attribute_id:"AT0048",label:"ขนาดจอทดสอบ"});
+      assert.equal(attribute.statusCode,201,attribute.body);
+      assert.equal((await aliasCall("",{category_id:"TV0108",attribute_id:"AT0006",label:"ขนาดจอทดสอบ"})).statusCode,409);
+      assert.equal((await aliasCall("",{category_id:"TV0108",attribute_id:"AT9999",label:"unknown target"})).statusCode,404);
+      const {rows:[match]}=await db.query("SELECT attribute_id FROM catalog_search.attribute_label_matches('TV0108','ขนาดจอทดสอบ')");
+      assert.deepEqual(match,{attribute_id:"AT0048"});
+      assert.equal((await db.query("SELECT * FROM catalog_search.attribute_label_matches('TV0109','ขนาดจอทดสอบ')")).rows.length,0);
+      const {rows:[spec]}=await db.query<{value:{attribute_id:string}}>(`SELECT catalog_search.resolve_spec('TV0108',
+        '{"attribute_query":"ขนาดจอทดสอบ","op":"eq","value":55,"unit":"inch"}'::jsonb,0) AS value`);
+      assert.equal(spec?.value.attribute_id,"AT0048");
+      assert.deepEqual((await db.query("SELECT aliases FROM categories WHERE id='TV0108'")).rows[0],
+        {aliases:["แอดมินทดสอบ","ชื่อเดิม","ชื่อเพิ่มเติม"]});
+    });
   } finally {
     try {await app.close();}
     finally {await released;await db.close();}

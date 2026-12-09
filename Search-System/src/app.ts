@@ -21,6 +21,7 @@ import {createConsoleJobs} from "./repositories/console-jobs.repository.js";
 import {createDemoCatalogWriter} from "./config/demo-catalog-writer.config.js";
 import {createPriceSyncRepository} from "./repositories/console-price-sync.repository.js";
 import {createDocumentTransformRepository} from "./repositories/console-document-transform.repository.js";
+import {createConsoleAliasRepository} from "./repositories/console-aliases.repository.js";
 
 export interface AppOptions extends SearchRuntimeOptions {
   logger?:boolean;
@@ -49,6 +50,8 @@ export function buildApp(options:AppOptions={}) {
     createDemoCatalogWriter("priceSync",process.env,code=>app.log.error({code},"Idle price sync database connection failed")):null;
   const documentTransformPool=consoleAuth?
     createDemoCatalogWriter("documentTransform",process.env,code=>app.log.error({code},"Idle transform database connection failed")):null;
+  const aliasesPool=consoleAuth?
+    createDemoCatalogWriter("aliases",process.env,code=>app.log.error({code},"Idle aliases database connection failed")):null;
  const telemetryStream=consoleAuth && runtime.api && (options.telemetryWriter || consoleDb)?createTelemetryStream():undefined;
  const telemetryReader=consoleDb?createConsoleTelemetryReader(consoleDb):undefined;
  const injectedWriter=options.telemetryWriter;
@@ -68,7 +71,7 @@ export function buildApp(options:AppOptions={}) {
   try {await telemetry?.close();}
    finally {
     try {await runtime.close();}
-    finally {await Promise.all([consoleDb?.close(),priceSyncPool?.end(),documentTransformPool?.end()]);}
+    finally {await Promise.all([consoleDb?.close(),priceSyncPool?.end(),documentTransformPool?.end(),aliasesPool?.end()]);}
    }
  });
  app.addHook("onRequest",async(request,reply)=>{reply.header("x-request-id",request.id);});
@@ -79,6 +82,7 @@ export function buildApp(options:AppOptions={}) {
      jobs:consoleDb?createConsoleJobs(consoleDb):undefined,
      priceSync:priceSyncPool?createPriceSyncRepository(priceSyncPool):undefined,
      documentTransform:documentTransformPool?createDocumentTransformRepository(documentTransformPool):undefined,
+     aliases:aliasesPool?createConsoleAliasRepository(aliasesPool):undefined,
    catalogInspection:{reader:options.consoleCatalog??runtime.catalogReader,deadlineMs},
    playground:{service:runtime.service,deadlineMs,telemetry},
   readiness:()=>({catalog:catalog(),console:consoleDatabase(),embedding:embedding()})});

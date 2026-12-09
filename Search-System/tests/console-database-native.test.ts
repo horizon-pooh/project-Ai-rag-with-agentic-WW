@@ -22,6 +22,8 @@ import {randomUUID} from "node:crypto";
 import {createSearchTelemetryWriter} from "../src/repositories/search-telemetry.repository.js";
 import {createConsoleTelemetryReader} from "../src/repositories/console-telemetry.repository.js";
 import type {SearchTelemetryEvent} from "../src/runtime/search-telemetry.js";
+import {createDemoCatalogWriter} from "../src/config/demo-catalog-writer.config.js";
+import {AliasConflict,createConsoleAliasRepository} from "../src/repositories/console-aliases.repository.js";
 
 const exec=promisify(execFile);
 const native=process.env.CONSOLE_DB_TEST_NATIVE==="1";
@@ -731,6 +733,57 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
             }
           }
         }
+      });
+      await t.test("concurrent administrator alias requests serialize duplicates and stale edits",async()=>{
+        await catalog.query(`DROP FUNCTION catalog_search.search_products_keyword(text[],jsonb),catalog_search.category_id_scope(text[]);
+          DROP SCHEMA catalog_search;
+          DROP TABLE public.categories`);
+        const metadata=await readFile("tests/fixtures/metadata.sql","utf8");
+        await catalog.query(metadata.replace("CREATE ROLE catalog_search_reader NOLOGIN;","").replace("CREATE ROLE search_api LOGIN;",""));
+        await catalog.query("CREATE SCHEMA extensions; CREATE EXTENSION pg_trgm WITH SCHEMA extensions;");
+        await catalog.query(`GRANT USAGE ON SCHEMA public,extensions TO catalog_search_reader;
+          GRANT SELECT ON public.categories,public.attribute_definitions,public.category_attributes,
+            public.unit_conversion_rules,public.category_search_catalog,public.category_attribute_search_catalog TO catalog_search_reader`);
+        const migration=async(name:string)=>(
+          await readFile(resolve("migrations",`${name}.sql`),"utf8")
+        ).split("-- Down Migration") as [string,string];
+        for(const name of ["0002_metadata_helpers","0003_category_resolution"]){
+          await catalog.query((await migration(name))[0]);
+        }
+        const [up,down]=await migration("0012_administrator_aliases");
+        await catalog.query(up);
+        await catalog.query(down);
+        assert.equal((await catalog.query("SELECT count(*)::integer AS n FROM catalog_search.category_candidates('TV0108')")).rows[0].n,1);
+        await catalog.query(up);
+        const aliasPass=password();
+        await root.query(`CREATE ROLE search_alias_admin LOGIN PASSWORD '${aliasPass}';
+          GRANT catalog_search_reader TO search_alias_admin;
+          GRANT CONNECT ON DATABASE supabase_db_product TO search_alias_admin`);
+        await catalog.query(await readFile("docs/alias-demo-setup.sql","utf8"));
+        const pool=createDemoCatalogWriter("aliases",{
+          NODE_ENV:"development",DATA_SOURCE:"postgres",CONSOLE_ALIASES_DEMO_ENABLED:"true",CONSOLE_ALIASES_DATABASE_PASSWORD:aliasPass,
+          SEARCH_DATABASE_URL:`postgresql://search_api@127.0.0.1:${port}/supabase_db_product`,SEARCH_DATABASE_PASSWORD:catalogPass,
+        },()=>{})!;
+        const repo=createConsoleAliasRepository(pool);
+        const actor=()=>({id:randomUUID(),requestId:randomUUID()});
+        async function oneChange<T>(attempts:[Promise<T>,Promise<T>]){
+          const results=await Promise.allSettled(attempts);
+          const saved=results.filter(result=>result.status==="fulfilled");
+          const conflicts=results.filter(result=>result.status==="rejected");
+          assert.equal(saved.length,1);
+          assert.equal(conflicts.length,1);
+          assert.ok(conflicts[0]!.reason instanceof AliasConflict);
+          return saved[0]!.value;
+        }
+        try {
+          const scope={category_id:"TV0108",attribute_id:null};
+          const alias=await oneChange([repo.create(scope,"demo duplicate",actor()),repo.create(scope,"DEMO  DUPLICATE",actor())]);
+          assert.ok(alias);
+          const edited=await oneChange([repo.edit(alias.id,1,"first edit",actor()),repo.edit(alias.id,1,"second edit",actor())]);
+          assert.equal(edited?.version,2);
+          assert.deepEqual((await repo.audit(alias.id,null))?.events.map(event=>event.version),[2,1]);
+          assert.equal((await repo.list(scope,null))?.items.length,1);
+        } finally {await pool.end();}
       });
     } finally {await runtime.close();}
   } finally {

@@ -13,7 +13,7 @@ const doc=objectSchema({
 });
 const raw=objectSchema({
   article_id:articleId,category_id:categoryId,category:text,name_th:text,name_en:nullable(text),brand:text,model:text,series:nullable(text),
-  description:nullable(text),price:{type:"number"},category_aliases:texts,
+  description:nullable(text),price:{type:"number"},category_aliases:texts,administrator_aliases:texts,
   specifications:{type:"array",items:objectSchema({id:text,name:text,value:nullable(scalar),unit:nullable(text)})},
   features:{type:"array",items:objectSchema({id:text,name:text,detail:text})},
 });
@@ -45,7 +45,8 @@ export const consoleDocumentTransformPlugin:FastifyPluginAsync<{
     querystring:objectSchema({}),
     body:objectSchema({article_ids:{type:"array",minItems:1,maxItems:10,uniqueItems:true,items:articleId}}),
     response:{200:objectSchema({...envelope,preview_token:previewTokenSchema,expires_at:{type:"string",format:"date-time"},
-      mapping:objectSchema({embedding_fields:texts,keyword_only_fields:texts,alias_source:{const:documentMapping.alias_source}}),
+      mapping:objectSchema({embedding_fields:texts,keyword_only_fields:texts,alias_source:{const:documentMapping.alias_source},
+        administrator_alias_source:{const:documentMapping.administrator_alias_source}}),
       items:{type:"array",items:objectSchema({
         raw,output:doc,before:nullable(doc),changed_fields:texts,status:{enum:["new","changed","unchanged"]},
       })},

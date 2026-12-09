@@ -40,15 +40,22 @@ async function transaction<T>(database:Database,readOnly:boolean,work:(client:Po
 async function readPlan(client:PoolClient,ids:readonly number[]) {
   const details=await createProductFactsRepository(client).findManyWithEvidence(ids);
   if(details.length!==ids.length || details.some(item=>!item.product.is_mock))throw new InvalidTransformSelection();
+  const categories=details.map(item=>item.product.category_id);
   const {rows:aliases}=await client.query<{id:string;aliases:string[]|null}>(`SELECT id,aliases FROM public.categories
-    WHERE id=ANY($1::text[])`,[details.map(item=>item.product.category_id)]);
+    WHERE id=ANY($1::text[])`,[categories]);
   const aliasById=new Map(aliases.map(row=>[row.id,row.aliases??[]]));
+  const {rows:[availability]}=await client.query<{available:boolean}>(
+    "SELECT to_regclass('catalog_search.administrator_aliases') IS NOT NULL AS available");
+  const adminAliases=availability?.available?(await client.query<{category_id:string;labels:string[]}>(`
+    SELECT category_id,array_agg(label ORDER BY label COLLATE "C") AS labels FROM catalog_search.administrator_aliases
+    WHERE active AND attribute_id IS NULL AND category_id=ANY($1::text[]) GROUP BY category_id`,[categories])).rows:[];
+  const adminAliasById=new Map(adminAliases.map(row=>[row.category_id,row.labels]));
   const {rows:stored}=await client.query<StoredDocument>(`SELECT product_id,keyword_text,embedding_text,content_hash,template_version
     FROM public.product_search_documents WHERE product_id=ANY($1::integer[])`,[ids]);
   const storedById=new Map(stored.map(({product_id,...document})=>[product_id,document]));
   const items=details.map(detail=>{
     const {article_id,category_id}=detail.product;
-    const {raw,output}=buildDemoProductDocument(detail,aliasById.get(category_id)??[]);
+    const {raw,output}=buildDemoProductDocument(detail,aliasById.get(category_id)??[],adminAliasById.get(category_id)??[]);
     const before=storedById.get(article_id)??null;
     if(before && documentFields.some(field=>Buffer.byteLength(before[field])>documentTextLimit))throw new InvalidTransformSelection();
     const changed_fields=documentFields.filter(field=>before?.[field]!==output[field]);

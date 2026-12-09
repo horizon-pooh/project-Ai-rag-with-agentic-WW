@@ -23,6 +23,8 @@ import type {PriceSyncRepository} from "../repositories/console-price-sync.repos
 import {consolePriceSyncPlugin} from "./console-price-sync.routes.js";
 import {consoleDocumentTransformPlugin} from "./console-document-transform.routes.js";
 import type {DocumentTransformRepository} from "../repositories/console-document-transform.repository.js";
+import {consoleAliasesPlugin} from "./console-aliases.routes.js";
+import type {ConsoleAliasRepository} from "../repositories/console-aliases.repository.js";
 import {consoleEnvelope as envelope,logDetailSchema,logParamsSchema,logQuerySchema,logsSchema,
   metricQuerySchema,metricsSchema} from "../schemas/console-telemetry.schema.js";
 
@@ -96,11 +98,12 @@ type ConsoleOptions=ConsoleAuthOptions & {
   jobs?:ConsoleJobs;
   priceSync?:PriceSyncRepository;
   documentTransform?:DocumentTransformRepository;
+  aliases?:ConsoleAliasRepository;
   catalogInspection:{reader?:ConsoleCatalogReader;deadlineMs:number};
   playground:{service:ToolApiService|null;deadlineMs:number;telemetry?:SearchTelemetry};
 };
 export const consoleAuthPlugin:FastifyPluginAsync<ConsoleOptions>=async(app,{
-  config,store,readiness,telemetryReader,telemetryStream,playground,catalogInspection,jobs,priceSync,documentTransform,
+  config,store,readiness,telemetryReader,telemetryStream,playground,catalogInspection,jobs,priceSync,documentTransform,aliases,
 })=>{
   const cookieName=config.secureCookies?"__Host-search_console":"search_console_dev",claimLogin=loginThrottle();
   const transport=telemetryStream && createConsoleStreamTransport(app,telemetryStream);
@@ -129,6 +132,7 @@ export const consoleAuthPlugin:FastifyPluginAsync<ConsoleOptions>=async(app,{
   app.register(consoleJobsPlugin,{prefix:"/jobs",jobs,origin:config.origin,authorize:authenticated});
   app.register(consolePriceSyncPlugin,{prefix:"/sync/prices",priceSync,origin:config.origin,authorize:authenticated});
   app.register(consoleDocumentTransformPlugin,{prefix:"/transform/documents",documentTransform,origin:config.origin,authorize:authenticated});
+  app.register(consoleAliasesPlugin,{prefix:"/aliases",aliases,origin:config.origin,authorize:authenticated});
 
   app.post<{Body:{username:string;password:string}}>("/login",{onRequest:sameOrigin,bodyLimit:4096,schema:{
     querystring:emptyQuery,body:objectSchema({username:{type:"string",pattern:ADMIN_USERNAME.source},

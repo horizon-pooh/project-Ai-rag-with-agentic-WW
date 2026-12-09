@@ -5,6 +5,7 @@ import {databaseErrorCode} from "../database/postgres.js";
 const writers={
   priceSync:{flag:"CONSOLE_PRICE_SYNC_DEMO_ENABLED",password:"CONSOLE_PRICE_SYNC_DATABASE_PASSWORD",user:"search_price_sync",application:"search-console-price-sync"},
   documentTransform:{flag:"CONSOLE_DOCUMENT_TRANSFORM_DEMO_ENABLED",password:"CONSOLE_DOCUMENT_TRANSFORM_DATABASE_PASSWORD",user:"search_document_transform",application:"search-console-document-transform"},
+  aliases:{flag:"CONSOLE_ALIASES_DEMO_ENABLED",password:"CONSOLE_ALIASES_DATABASE_PASSWORD",user:"search_alias_admin",application:"search-console-aliases"},
 } as const;
 
 export function createDemoCatalogWriter(kind:keyof typeof writers,values:NodeJS.ProcessEnv,onIdleError:(code:string)=>void) {

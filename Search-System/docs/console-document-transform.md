@@ -18,7 +18,7 @@ Preview มีอายุ 10 นาทีต่อ session และโปร�
 ## สิ่งที่รวมในเอกสาร
 
 - Template `demo-product-v1` ใช้ชื่อไทย/อังกฤษ แบรนด์ รุ่น ซีรีส์ หมวด คำอธิบาย สเปก และฟีเจอร์เป็น `embedding_text` จัดสเปกและฟีเจอร์ตามรหัสและปรับช่องว่างให้สม่ำเสมอ ค่า `false` หรือ `0` ยังคงมีความหมาย ส่วนสเปกที่ไม่ทราบจะไม่ถูกแต่งเพิ่ม
-- `keyword_text` เพิ่ม Article ID, Category ID และ aliases ที่อ่านจาก `categories.aliases` แสดงที่มาเป็น `catalog_category` เพราะ schema เดิมไม่ได้แยกผู้สร้าง alias รายตัว ขั้นตอนนี้ไม่เขียนทับ alias
+- `keyword_text` เพิ่ม Article ID, Category ID และชื่อเรียกหมวด แสดงชื่อเดิมเป็น `catalog_category` และชื่อที่ผู้ดูแลเพิ่มผ่าน [Aliases API](console-aliases.md) แยกเป็น `administrator` ขั้นตอนนี้ไม่เขียนทับ alias
 - `content_hash` คือ SHA-256 ของ UTF-8 `embedding_text` ราคาแสดงใน `raw` แต่ไม่ใช้สร้างข้อความทั้งสอง เมื่อเปลี่ยนเฉพาะราคาจะไม่มีการอัปเดตเอกสาร การแก้ alias อย่างเดียวเปลี่ยนได้เฉพาะ keyword ส่วน hash หรือ template ที่เปลี่ยนทำให้ trigger เดิมตั้งเวกเตอร์เป็น `stale` โดยไม่สร้างเวกเตอร์ใหม่
 
 ## ตั้งค่าบนฐานทดสอบ
