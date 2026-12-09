@@ -1,0 +1,154 @@
+<!doctype html>
+<!--
+  Rich Menu image for every branch's LINE OA. Source of richmenu.png.
+  Colours: teal = main colour, white = text, amber = accent. Left tile teal, right tile amber.
+  Size 2500 x 843 = LINE "Compact" template, 2 equal columns (each 1250 x 843).
+  Left column -> sends "ติดต่อพนักงาน", right column -> sends "คุยกับ AI"
+  (both are control commands in app/line/commands.py). How to render and upload: README.md.
+  Fonts: Kanit (installed on the design machine), fallbacks for other machines.
+-->
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<style>
+  :root {
+    --blue: #0f766e;
+    --blue-deep: #115e59;
+    --orange: #fbbf24;
+    --orange-deep: #f59e0b;
+    --navy: #1f2937; /* text on amber */
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 2500px; height: 843px; overflow: hidden; background: #ffffff; }
+  body {
+    display: grid;
+    grid-template-columns: 1250px 1250px;
+    font-family: 'Kanit', 'Leelawadee UI', 'Tahoma', sans-serif;
+  }
+  .tile {
+    position: relative;
+    height: 843px;
+    padding: 0 70px 0 80px;
+    display: flex;
+    align-items: center;
+    gap: 56px;
+    overflow: hidden;
+  }
+  /* thin white line between the two buttons (inside the tap areas, never across the border) */
+  .staff {
+    background: linear-gradient(135deg, var(--blue) 0%, var(--blue-deep) 100%);
+    color: #fff;
+    border-right: 6px solid #fff;
+  }
+  .ai {
+    background: linear-gradient(135deg, var(--orange) 0%, var(--orange-deep) 100%);
+    color: var(--navy);
+    border-left: 6px solid #fff;
+  }
+
+  .icon {
+    position: relative;
+    z-index: 1;
+    flex: none;
+    width: 260px;
+    height: 260px;
+    border-radius: 50%;
+    background: #fff;
+    color: var(--blue);
+    display: grid;
+    place-items: center;
+    box-shadow: 0 18px 40px rgb(0 0 0 / 0.20);
+  }
+  .icon svg { width: 150px; height: 150px; }
+
+  .text { position: relative; z-index: 1; min-width: 0; flex: 1; }
+  .kicker {
+    display: inline-block;
+    font-size: 48px;
+    font-weight: 500;
+    line-height: 1;
+    padding: 16px 30px 18px;
+    border-radius: 999px;
+    margin-bottom: 34px;
+  }
+  .staff .kicker { background: rgb(255 255 255 / 0.18); color: #fff; }
+  .ai .kicker { background: var(--blue); color: #fff; }
+  .title {
+    font-size: 124px; /* upper limit; fit() below shrinks it to the column */
+    font-weight: 700;
+    line-height: 1.08;
+    letter-spacing: -1px;
+    white-space: nowrap;
+  }
+  .sub {
+    margin-top: 22px;
+    font-size: 58px;
+    font-weight: 400;
+    line-height: 1.3;
+  }
+  .tap {
+    display: inline-flex;
+    align-items: center;
+    gap: 14px;
+    margin-top: 40px;
+    font-size: 50px;
+    font-weight: 600;
+    line-height: 1;
+    padding: 20px 40px 24px;
+    border-radius: 999px;
+  }
+  .staff .tap { background: var(--orange); color: var(--navy); }
+  .ai .tap { background: var(--blue); color: #fff; }
+</style>
+</head>
+<body>
+  <section class="tile staff">
+    <div class="icon">
+      <!-- headset -->
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 14v-2a9 9 0 0 1 18 0v2"/>
+        <path d="M21 15a2 2 0 0 1-2 2h-1a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h3z"/>
+        <path d="M3 15a2 2 0 0 0 2 2h1a1 1 0 0 0 1-1v-4a1 1 0 0 0-1-1H3z"/>
+        <path d="M19 17v1a3 3 0 0 1-3 3h-3"/>
+      </svg>
+    </div>
+    <div class="text">
+      <div class="kicker">เจ้าหน้าที่สาขา</div>
+      <div class="title">ติดต่อพนักงาน</div>
+      <div class="sub">สอบถาม แจ้งปัญหา<br>คุยกับเจ้าหน้าที่โดยตรง</div>
+      <div class="tap">แตะที่นี่ ›</div>
+    </div>
+  </section>
+
+  <section class="tile ai">
+    <div class="icon">
+      <!-- chat bubble with a magnifier (search products) -->
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-3.9-.9L3 20.5l1.5-4.6A8.4 8.4 0 1 1 21 11.5z"/>
+        <circle cx="11.4" cy="11" r="3"/>
+        <path d="m13.6 13.2 2 2"/>
+      </svg>
+    </div>
+    <div class="text">
+      <div class="kicker">ผู้ช่วย AI · ตอบทันที</div>
+      <div class="title">เช็คสินค้า / ราคา</div>
+      <div class="sub">ถามสินค้าหน้าร้าน ราคา<br>และของในสาขากับ AI</div>
+      <div class="tap">คุยกับ AI ›</div>
+    </div>
+  </section>
+  <script>
+    // Shrink each title until it fits its column (same size for both, so the menu looks even).
+    (function fit() {
+      var titles = document.querySelectorAll('.title')
+      var size = 124
+      function overflows() {
+        return Array.prototype.some.call(titles, function (t) { return t.scrollWidth > t.clientWidth })
+      }
+      while (size > 60 && overflows()) {
+        size -= 2
+        titles.forEach(function (t) { t.style.fontSize = size + 'px' })
+      }
+    })()
+  </script>
+</body>
+</html>

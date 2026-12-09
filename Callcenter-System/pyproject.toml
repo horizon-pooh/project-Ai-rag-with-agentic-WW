@@ -1,0 +1,20 @@
+[project]
+name = "callcenter-system"
+version = "0.1.0"
+description = "LINE OA chat per branch: AI answers (OpenAI-compatible, RAG/agent) + handoff to staff tickets"
+requires-python = ">=3.12"
+# No job-queue library: line_raw_events is the queue. psycopg is used in sync mode (works on Windows).
+dependencies = [
+    "fastapi>=0.141",
+    "uvicorn>=0.49",
+    "psycopg[binary]>=3.3",
+    # Connection pool (app/db.py).
+    "psycopg-pool>=3.2",
+    "httpx>=0.28",
+    "python-dotenv>=1.2",
+    # AES-256-GCM for line_users.name_enc/phone_enc (app/privacy/crypto.py).
+    "cryptography>=44",
+]
+
+[tool.setuptools.packages.find]
+include = ["app*", "line_gateway*", "webhook_receiver*", "frontend*"]

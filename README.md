@@ -8,6 +8,7 @@
 .
 ├── Line-System/       # LINE OA, AI orchestrator และ worker (Python)
 ├── Search-System/     # Search API และ embedding (TypeScript)
+├── Callcenter-System/ # LINE OA หลายสาขา + เว็บเจ้าหน้าที่ call center, AI แบบ OpenAI-compatible (Python + React)
 ├── docs/              # ภาพรวมและแนวทางเชื่อมสองระบบ
 └── README.md
 ```
@@ -18,6 +19,7 @@
 |---|---|---|
 | LINE | `cd Line-System` แล้ว `uv sync --frozen` | [Line-System/README.md](Line-System/README.md) |
 | ค้นหาสินค้า | `cd Search-System` แล้ว `npm ci` | [Search-System/README.md](Search-System/README.md) |
+| Call center | `cd Callcenter-System` แล้ว `pip install -e .` | [Callcenter-System/README.md](Callcenter-System/README.md) |
 
 การจัดโฟลเดอร์ครั้งนี้ยังไม่ได้เพิ่มการเรียก Search API ในโค้ด LINE และไม่ได้เปลี่ยน deployment ที่กำลังทำงาน
 

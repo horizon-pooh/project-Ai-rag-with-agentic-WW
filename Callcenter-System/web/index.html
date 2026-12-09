@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="th" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>แชทลูกค้า · Chat AI</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%230f766e'/%3E%3Cpath d='M6 7h12a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-7l-4 3v-3H6a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z' fill='%23fff'/%3E%3Crect x='8' y='10.5' width='8' height='2' rx='1' fill='%23fbbf24'/%3E%3C/svg%3E"
+    />
+    <script>
+      // Apply the saved theme (or the OS setting) before the first paint, so there is no flash.
+      // Keep the key in step with src/lib/theme.ts.
+      ;(function () {
+        var t = null
+        try {
+          t = localStorage.getItem('lc.theme')
+        } catch (e) {}
+        if (t !== 'light' && t !== 'dark') {
+          t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+        }
+        document.documentElement.setAttribute('data-theme', t)
+      })()
+    </script>
+    <style>
+      /* Page background until src/styles.css loads (same values as --bg there). */
+      html[data-theme='light'] { background: #f4f5f7; color-scheme: light; }
+      html[data-theme='dark'] { background: #16181d; color-scheme: dark; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
