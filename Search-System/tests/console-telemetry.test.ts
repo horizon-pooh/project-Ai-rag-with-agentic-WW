@@ -6,6 +6,7 @@ import {test} from "node:test";
 import {buildApp,type AppOptions} from "../src/app.js";
 import {writeStreamFrame} from "../src/http/console-telemetry-stream.js";
 import {createTelemetryStream} from "../src/runtime/telemetry-stream.js";
+import {createSearchTrace} from "../src/runtime/search-trace.js";
 import type {SearchTelemetryEvent} from "../src/runtime/search-telemetry.js";
 
 const prefix="/admin/api/v1",origin="http://127.0.0.1:3000",token="t".repeat(43);
@@ -177,8 +178,9 @@ test("old and impossible cursor positions report a gap without partial replay",(
   const stream=createTelemetryStream(2),start=stream.poll().head;
   const event:SearchTelemetryEvent={request_id:randomUUID(),route:"search",http_status:200,finished_at:new Date().toISOString(),
     duration_ms:1,outcome:"ok",request_summary:null,response_summary:null};
-  stream.publish([event]);
+  stream.publish([{...event,trace:createSearchTrace().finish()}]);
   const first=stream.poll(start).events[0]!;
+  assert.ok(!("trace" in first.event));
   stream.publish([event,event]);
   assert.equal(stream.poll(start).gap,true);
   assert.deepEqual(stream.poll(start).events,[]);

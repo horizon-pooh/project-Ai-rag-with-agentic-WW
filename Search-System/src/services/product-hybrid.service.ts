@@ -10,6 +10,7 @@ import type {TypedFilterResolution} from "../types/typed-filter.types.js";
 import type {KeywordSearchEnvelope} from "../types/keyword-search.types.js";
 import {CatalogDataError,type CatalogClient} from "../types/catalog-read.types.js";
 import type {SearchExecution} from "../runtime/search-deadline.js";
+import type {SearchTraceCapture} from "../runtime/search-trace.js";
 export function createProductHybridEngine(raw:ProductHybridConfig,provider?:QueryEmbeddingProvider,options:{queryCache?:QueryEmbeddingCache}={}) {
  const config=structuredClone(raw);
  if(!/^EM\d{4}$/.test(config.modelId) || !/^[0-9a-f]{64}$/.test(config.artifactSha256) || embeddingConfigurationHash(config.profile)!==config.configurationHash)throw new Error("Invalid hybrid configuration");
@@ -53,15 +54,18 @@ export function createProductHybridEngine(raw:ProductHybridConfig,provider?:Quer
      return {...out,warning:{code:"product_hybrid_"+e.code,message:"โมเดลสร้างเวกเตอร์ไม่พร้อม ใช้ keyword"}};
     }
   },
-   async search(db:CatalogClient,scope:string[],request:NormalizedToolSearchRequest,prepared:ProductHybridPrepared):Promise<KeywordSearchEnvelope> {
+   async search(db:CatalogClient,scope:string[],request:NormalizedToolSearchRequest,prepared:ProductHybridPrepared,
+    trace?:SearchTraceCapture):Promise<KeywordSearchEnvelope> {
    const same=[...scope].sort().join(",")===prepared.scope.join(",");
-   if(!prepared.vector || !same) {
+    if(!prepared.vector || !same) {
+     trace?.rankingFunction("search_products_keyword");
     const r=(await db.query<{result:KeywordSearchEnvelope}>("SELECT catalog_search.search_products_keyword($1::text[],$2::jsonb) result",[scope,JSON.stringify(request)])).rows[0]?.result;
     if(!r)throw new CatalogDataError();
     const warning=!same?{code:"product_hybrid_scope_changed",message:"ขอบเขตหมวดเปลี่ยนก่อนค้น ใช้ keyword"}:prepared.warning;
     if(warning)r.warnings=[...r.warnings,warning];return r;
    }
-   const r=(await db.query<{result:KeywordSearchEnvelope}>("SELECT catalog_search.search_products_hybrid_v2($1::text[],$2::jsonb,$3::extensions.vector,$4,$5,$6) result",
+    trace?.rankingFunction("search_products_hybrid_v2");
+    const r=(await db.query<{result:KeywordSearchEnvelope}>("SELECT catalog_search.search_products_hybrid_v2($1::text[],$2::jsonb,$3::extensions.vector,$4,$5,$6) result",
     [scope,JSON.stringify(request),JSON.stringify(prepared.vector),config.modelId,config.configurationHash,config.artifactSha256])).rows[0]?.result;
    if(!r || (r.semantic_available && r.engine_version!=="hybrid-v2"))throw new CatalogDataError();
    if(r.semantic_available && prepared.warning)r.warnings=[...r.warnings,prepared.warning];return r;

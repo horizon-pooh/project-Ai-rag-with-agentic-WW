@@ -1,9 +1,11 @@
 import type {FastifyReply} from "fastify";
 import {createSearchDeadline,type SearchExecution} from "../runtime/search-deadline.js";
+import type {SearchTraceCapture} from "../runtime/search-trace.js";
 
 /** Execution budget starts after body parsing, auth and Fastify schema validation. */
-export async function executeSearchRequest<T>(reply:FastifyReply,milliseconds:number,run:(execution:SearchExecution)=>Promise<T>) {
-  const context=createSearchDeadline(milliseconds);
+export async function executeSearchRequest<T>(reply:FastifyReply,milliseconds:number,run:(execution:SearchExecution)=>Promise<T>,
+  trace?:SearchTraceCapture) {
+  const context=createSearchDeadline(milliseconds,trace);
   const disconnect=()=>{
     if(!reply.raw.writableFinished)context.disconnect();
   };

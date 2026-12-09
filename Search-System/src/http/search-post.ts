@@ -8,6 +8,7 @@ import {httpErrorSchema} from "../schemas/tool-http.schema.js";
 import {validateToolSearchResponse} from "../validation/tool-search.validation.js";
 import {databaseErrorCode} from "../database/postgres.js";
 import {executeSearchRequest} from "./search-execution.js";
+import {traceStage,type SearchTraceCapture} from "../runtime/search-trace.js";
 
 export const searchPostSchema={
   body:searchRequestSchema,querystring:{type:"object",additionalProperties:false,properties:{}},
@@ -37,15 +38,18 @@ export function searchHttpError(input:unknown,request:FastifyRequest,reply:Fasti
   return reply.code(statusCode).send({version:"1",request_id:request.id,status,issues});
 }
 
-export function searchPostHandler(service:ToolApiService|null,deadlineMs:number) {
+export function searchPostHandler(service:ToolApiService|null,deadlineMs:number,
+  capture?:(request:FastifyRequest)=>SearchTraceCapture|undefined) {
   return async(request:FastifyRequest,reply:FastifyReply)=>{
     if(!service)return reply.code(503).send({version:"1",request_id:request.id,status:"search_unavailable",
       issues:[{path:"/",code:"search_disabled",message:"The Search runtime is disabled"}]});
     const response=await executeSearchRequest(reply,deadlineMs,async execution=>{
       const result=await service.search(request.body,request.id,execution);
-      if(!validateToolSearchResponse(result).valid)throw new CatalogDataError();
+      await traceStage(execution.trace,"response_validation",async()=>{
+        if(!validateToolSearchResponse(result).valid)throw new CatalogDataError();
+      });
       return result;
-    });
+    },capture?.(request));
     if(response===undefined)return;
     const status=response.status==="invalid_request"?400:response.status==="constraint_conflict"?409:response.status==="search_unavailable"?503:200;
     return reply.code(status).send(response);

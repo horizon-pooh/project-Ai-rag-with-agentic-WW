@@ -24,11 +24,11 @@ export const toolApiPlugin:FastifyPluginAsync<{
    return reply.code(401).header("www-authenticate","Bearer").send({version:"1",request_id:request.id,status:"unauthorized",
     issues:[{path:"/headers/authorization",code:"unauthorized",message:"A valid caller Bearer token is required"}]});
  });
- if(telemetry)registerSearchTelemetry(app,telemetry);
+ const capture=telemetry?registerSearchTelemetry(app,telemetry):undefined;
  app.setErrorHandler(searchHttpError);
  // Let unknown /api paths use this same auth hook before returning the v1 404.
  app.setNotFoundHandler(routeNotFound);
- app.post("/search",{config:{telemetryRoute:"search"},schema:searchPostSchema},searchPostHandler(service,deadlineMs));
+ app.post("/search",{config:{telemetryRoute:"search"},schema:searchPostSchema},searchPostHandler(service,deadlineMs,capture));
  app.get<{Params:{article_id:string}}>("/products/:article_id",{config:{telemetryRoute:"details"},schema:{
    params:{type:"object",additionalProperties:false,required:["article_id"],properties:{article_id:{type:"string",pattern:"^1[0-9]{5}$"}}},querystring:emptyQuery,
    response:{200:detailsResponseSchema,400:httpErrorSchema,401:httpErrorSchema,404:httpErrorSchema,503:httpErrorSchema}}},async(request,reply)=>{

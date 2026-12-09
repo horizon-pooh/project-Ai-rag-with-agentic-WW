@@ -1,5 +1,6 @@
 import type {Pool,PoolClient} from "pg";
 import type {SearchRoute,SearchTelemetryEvent,SearchOutcome} from "../runtime/search-telemetry.js";
+import type {SearchTrace} from "../runtime/search-trace.js";
 
 export const MAX_LOG_PAGE=100;
 export const MAX_METRIC_MINUTES=1440;
@@ -42,6 +43,11 @@ export function createConsoleTelemetryReader(database:Pick<Pool,"connect">) {
   }
 
   return {
+    async trace(requestId:string) {
+      return read(async client=>(await client.query<{route:SearchRoute;trace:SearchTrace|null}>(`
+        SELECT route,trace FROM search_console.request_history
+        WHERE request_id=$1 AND finished_at>now()-interval '24 hours'`,[requestId])).rows[0]??null);
+    },
     async logs({route,outcome,http_status,request_id,from,to,cursor,limit=50}:LogQuery) {
       const [beforeTime,beforeId]=cursor?.split("~")??[];
       const rows=await read(async client=>(await client.query<SearchTelemetryEvent>(`

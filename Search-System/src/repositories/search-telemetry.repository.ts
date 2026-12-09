@@ -15,10 +15,10 @@ export function createSearchTelemetryWriter(database:Pick<Pool,"connect">,
       await client.query("SELECT pg_advisory_xact_lock(18000,37)");
       const result=await client.query<{request_id:string}>(`WITH inserted AS (
         INSERT INTO search_console.request_history
-          (request_id,finished_at,route,http_status,duration_ms,outcome,request_summary,response_summary,source)
-        SELECT request_id,finished_at,route,http_status,duration_ms,outcome,request_summary,response_summary,coalesce(source,'public')
+          (request_id,finished_at,route,http_status,duration_ms,outcome,request_summary,response_summary,source,trace)
+        SELECT request_id,finished_at,route,http_status,duration_ms,outcome,request_summary,response_summary,coalesce(source,'public'),trace
         FROM jsonb_to_recordset($1::jsonb) AS events(request_id uuid,finished_at timestamptz,route text,
-          http_status smallint,duration_ms integer,outcome text,request_summary jsonb,response_summary jsonb,source text)
+          http_status smallint,duration_ms integer,outcome text,request_summary jsonb,response_summary jsonb,source text,trace jsonb)
         WHERE finished_at > now()-interval '24 hours' AND finished_at <= now()+interval '1 minute'
         ON CONFLICT (request_id) DO NOTHING
         RETURNING request_id,finished_at,route,http_status,duration_ms,response_summary,source

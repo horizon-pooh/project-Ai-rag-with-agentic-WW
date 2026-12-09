@@ -1,5 +1,6 @@
 import type {FastifyInstance,FastifyReply,FastifyRequest} from "fastify";
 import {searchOutcomes,type RequestSummary,type ResponseSummary,type SearchOutcome,type SearchRoute,type SearchSource,type SearchTelemetry} from "../runtime/search-telemetry.js";
+import {createSearchTrace,type SearchTraceCapture} from "../runtime/search-trace.js";
 
 type TelemetryContext={
   route:SearchRoute;
@@ -8,6 +9,7 @@ type TelemetryContext={
   outcome:SearchOutcome;
   responseStatus:number|null;
   disconnect:()=>void;
+  trace?:SearchTraceCapture;
 };
 
 const record=(value:unknown):Record<string,unknown>=>
@@ -52,6 +54,7 @@ export function registerSearchTelemetry(app:FastifyInstance,telemetry:SearchTele
       duration_ms:Math.min(3_600_000,Math.max(0,Math.round(reply.elapsedTime||0))),
       outcome:disconnected?"client_disconnected":sameResponse?context.outcome:"other",
       request_summary:context.requestSummary,response_summary:sameResponse?context.responseSummary:null,
+      trace:context.trace?.finish(),
     });
   }
   app.addHook("onRequest",async(request,reply)=>{
@@ -67,7 +70,10 @@ export function registerSearchTelemetry(app:FastifyInstance,telemetry:SearchTele
   });
   app.addHook("preHandler",async request=>{
     const context=contexts.get(request);
-    if(context?.route==="search")context.requestSummary=requestSummary(request.body);
+    if(context?.route==="search"){
+      context.requestSummary=requestSummary(request.body);
+      context.trace=createSearchTrace();
+    }
   });
   app.addHook("preSerialization",async(request,reply,payload)=>{
     const context=contexts.get(request);
@@ -80,4 +86,5 @@ export function registerSearchTelemetry(app:FastifyInstance,telemetry:SearchTele
     return payload;
   });
   app.addHook("onResponse",async(request,reply)=>{complete(request,reply,false);});
+  return (request:FastifyRequest)=>contexts.get(request)?.trace;
 }

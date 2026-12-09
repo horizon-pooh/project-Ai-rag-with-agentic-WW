@@ -1,3 +1,5 @@
+import type {SearchTraceCapture} from "./search-trace.js";
+
 // Leave room to send the v1 error before the app's 15s idle socket timeout.
 export const DEFAULT_SEARCH_DEADLINE_MS=14_000;
 
@@ -9,10 +11,11 @@ export class SearchCancelledError extends Error {
 
 export interface SearchExecution {
   readonly signal:AbortSignal;
+  readonly trace?:SearchTraceCapture;
   remainingMs():number;
 }
 
-export function createSearchDeadline(milliseconds:number) {
+export function createSearchDeadline(milliseconds:number,trace?:SearchTraceCapture) {
   const expires=performance.now()+milliseconds;
   const controller=new AbortController();
   const expire=()=>controller.abort(new SearchCancelledError("SEARCH_DEADLINE_EXCEEDED"));
@@ -20,6 +23,7 @@ export function createSearchDeadline(milliseconds:number) {
   timer.unref();
   const execution:SearchExecution={
     signal:controller.signal,
+    trace,
     remainingMs(){
       const remaining=Math.ceil(expires-performance.now());
       if(remaining<=0)expire();

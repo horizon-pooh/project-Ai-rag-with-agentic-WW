@@ -18,6 +18,8 @@ import type {CatalogGateway} from "../src/services/tool-api.service.js";
 import type {DatabaseIdentity} from "../src/database/postgres.js";
 import {createQueryEmbeddingCache} from "../src/embeddings/query-embedding-cache.js";
 import {csrfToken,sessionHash} from "../src/services/console-credentials.js";
+import {setImmediate as tick} from "node:timers/promises";
+import type {SearchTelemetryEvent} from "../src/runtime/search-telemetry.js";
 
 const token="test-only-caller-token-abcdefghijklmnopqrstuvwxyz1234567890";
 const auth={authorization:"Bearer "+token};
@@ -30,7 +32,9 @@ test("authenticated Tool API end-to-end with SQL/RLS/real repository",async t=>{
  },release(){}} as unknown as PoolClient;
  const repo=createPostgresCatalogRepository({async connect(){checkouts++;return client;}} as CatalogPool);
  const origin="http://127.0.0.1:5173",sessionToken="s".repeat(43);
+ const telemetry:SearchTelemetryEvent[]=[];
  const app=buildApp({database:null,api:{token},catalog:repo,logger:false,
+  async telemetryWriter(batch){telemetry.push(...batch);},
   consoleAuth:{config:{origin,secureCookies:false},store:{
    async findAdmin(){return null;},async beginSession(){return null;},async recordFailure(){},async endSession(){},
    async findSession(hash){return hash===sessionHash(sessionToken)?
@@ -68,10 +72,15 @@ test("authenticated Tool API end-to-end with SQL/RLS/real repository",async t=>{
    await t.test("old human-name JSON works through the real SQL path",async()=>{
    const r=await search({query:"ทีวี",semantic_query:"ดูหนัง",filters:{category_query:"ทีวี OLED",price:{max:25000},specs:[{attribute_query:"ขนาดหน้าจอ",op:"eq",value:55,unit:"นิ้ว"}]},limit:5});
    assert.equal(r.statusCode,200);const body=r.json();assert.equal(validateToolSearchResponse(body).valid,true);
-   assert.equal(body.semantic_available,false);assert.equal(body.results.length,5);assert.equal(body.results[0].product.article_id,100000);
+    assert.equal(body.semantic_available,false);assert.equal(body.results.length,5);assert.equal(body.results[0].product.article_id,100000);
+    await tick();
+    const trace=telemetry.find(event=>event.request_id===body.request_id)?.trace;
+    assert.equal(trace?.eq_status,"resolved_by_sql");
+    assert.ok(trace?.eq.some(spec=>spec.attribute_id==="AT0048" && spec.data_type==="number" && spec.epsilon!==null));
+    assert.doesNotMatch(JSON.stringify(trace),/ขนาดหน้าจอ|ดูหนัง/);
   });
   await t.test("ID path supports category/features/attribute without aliases",async()=>{
-   const r=await search({filters:{category_ids:["TV0108"],feature_ids_all:["FT0023"],specs:[{attribute_id:"AT0048",op:"eq",value:55}]},limit:100});
+    const r=await search({filters:{category_ids:["TV0108"],feature_ids_all:["FT0023"],specs:[{attribute_id:"AT0048",op:"eq",value:55}]},limit:100});
    assert.equal(r.statusCode,200);assert.equal(validateToolSearchResponse(r.json()).valid,true);assert.ok(r.json().results.length);
   });
   await t.test("query-only uses literal category scope and truthful provenance",async()=>{

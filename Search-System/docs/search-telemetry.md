@@ -1,6 +1,6 @@
 # ประวัติคำขอและตัวชี้วัด Search
 
-เมื่อเปิดทั้ง Public Search API และฐาน Console ระบบจะเขียน telemetry ลงฐาน `search_console` เท่านั้น ต้อง apply Console migrations ถึง `0004_playground_history_source` ก่อนจึงเก็บได้ ฝั่ง Public Search ยังตอบตามปกติหากไม่มี migration หรือฐาน Console ใช้ไม่ได้
+เมื่อเปิดทั้ง Public Search API และฐาน Console ระบบจะเขียน telemetry ลงฐาน `search_console` เท่านั้น ต้อง apply Console migrations ถึง `0005_search_execution_trace` ก่อนจึงเก็บได้ ฝั่ง Public Search ยังตอบตามปกติหากไม่มี migration หรือฐาน Console ใช้ไม่ได้
 
 ## ข้อมูลที่บันทึก
 
@@ -16,6 +16,8 @@
 `search_console.search_metric_minutes` รวมเฉพาะคำขอที่บันทึกสำเร็จแยกตามนาที, route, HTTP status class และช่วง latency มีจำนวนคำขอ, ผลรวม/ค่าสูงสุดของ latency และจำนวนผลค้นที่ระบุ `semantic_available: true` ค่า class `0` หมายถึง client disconnect ส่วน class อื่นคือเลขหลักร้อยของ HTTP status ขอบช่วง latency เป็นมิลลิวินาที `10, 25, 50, 100, 250, 500, 1000, 5000, 15000` (ขอบล่างรวม ขอบบนไม่รวม; bucket `0` คือเวลาต่ำกว่า 10 ms) Metrics เก็บแยกจากเพดาน 200 รายการ ล้างตามนาทีในหน้าต่าง 24 ชั่วโมง และ commit พร้อม history
 
 Metrics รวมเฉพาะ `source: "public"` และเป็นแบบ best effort อาจต่ำกว่าปริมาณคำขอจริงเมื่อมีการทิ้ง event ไม่ใช่ตัวนับสำหรับ billing หรือ SLA ผู้ดูแลอ่าน metrics/logs และรับ SSE ได้ตาม [Console Monitoring API](console-monitoring.md)
+
+Search และ Playground ที่ถึงขั้น execution สามารถมี [Pipeline/Ranking trace](console-search-trace.md) ภายใต้ Request ID และ retention เดียวกัน
 
 ## สาธิตบนฐานชั่วคราว
 

@@ -14,6 +14,7 @@ import {searchHttpError,searchPostHandler,searchPostSchema} from "./search-post.
 import {registerSearchTelemetry} from "./search-telemetry.hooks.js";
 import type {SearchTelemetry} from "../runtime/search-telemetry.js";
 import type {ToolApiService} from "../services/tool-api.service.js";
+import {searchTraceResponseSchema} from "../schemas/search-trace.schema.js";
 import {consoleEnvelope as envelope,logDetailSchema,logParamsSchema,logQuerySchema,logsSchema,
   metricQuerySchema,metricsSchema} from "../schemas/console-telemetry.schema.js";
 
@@ -157,7 +158,7 @@ export const consoleAuthPlugin:FastifyPluginAsync<ConsoleOptions>=async(app,{con
       if(!auth)return errorResponse(request,reply,401,"unauthorized");
       if(!validCsrf(request.headers["x-csrf-token"],auth.token))return errorResponse(request,reply,403,"forbidden");
     });
-    if(playground.telemetry)registerSearchTelemetry(child,playground.telemetry,"playground");
+    const capture=playground.telemetry?registerSearchTelemetry(child,playground.telemetry,"playground"):undefined;
     child.post(PLAYGROUND_SEARCH_PATH,{
       onRequest:async(request)=>{
         if(!/^application\/json(?:\s*;|$)/i.test(request.headers["content-type"]??""))
@@ -165,7 +166,7 @@ export const consoleAuthPlugin:FastifyPluginAsync<ConsoleOptions>=async(app,{con
       },
       config:{telemetryRoute:"search"},
       schema:{...searchPostSchema,response:{...searchPostSchema.response,401:playgroundAccessError,403:playgroundAccessError}},
-    },searchPostHandler(playground.service,playground.deadlineMs));
+    },searchPostHandler(playground.service,playground.deadlineMs,capture));
   });
 
   function readinessSnapshot() {
@@ -222,6 +223,18 @@ export const consoleAuthPlugin:FastifyPluginAsync<ConsoleOptions>=async(app,{con
     const {items:[item]}=await telemetryReader.logs({request_id:request.params.request_id,limit:1});
     if(!item)return errorResponse(request,reply,404,"not_found");
     return reply.send({version:"1",request_id:request.id,status:"ok",item});
+  });
+
+  app.get<{Params:{request_id:string}}>("/logs/:request_id/trace",{schema:{
+    params:logParamsSchema,querystring:emptyQuery,response:{200:searchTraceResponseSchema,404:errorSchema,...errors},
+  }},async(request,reply)=>{
+    if(!await authenticated(request))return errorResponse(request,reply,401,"unauthorized");
+    if(!telemetryReader)return errorResponse(request,reply,503,"console_unavailable");
+    const search_request_id=request.params.request_id;
+    const row=await telemetryReader.trace(search_request_id);
+    if(!row)return errorResponse(request,reply,404,"not_found");
+    const capture=row.trace?"captured":row.route==="search"?"not_captured":"not_applicable";
+    return reply.send({version:"1",request_id:request.id,status:"ok",search_request_id,capture,trace:row.trace});
   });
 
   app.get<{Querystring:{after?:string}}>("/events",{schema:{

@@ -17,6 +17,8 @@ import type {QueryEmbeddingProvider} from "../src/services/category-semantic.ser
 import {EmbeddingError,type EmbeddingProfile} from "../src/embeddings/embedding.types.js";
 import {parseToolSearchRequest,validateToolSearchResponse} from "../src/validation/tool-search.validation.js";
 import {createPostgresCatalogRepository} from "../src/repositories/postgres-catalog.repository.js";
+import type {SearchTelemetryEvent} from "../src/runtime/search-telemetry.js";
+import {setImmediate as tick} from "node:timers/promises";
 import {mapCatalogSearchResponse} from "../src/validation/catalog-response.mapper.js";
 import type {CatalogPool} from "../src/types/catalog-read.types.js";
 import type {KeywordSearchEnvelope} from "../src/types/keyword-search.types.js";
@@ -150,13 +152,39 @@ test("hybrid alternatives คงข้อเท็จจริงและรว
    const p=provider();p.embed=async()=>{throw new EmbeddingError("network_error");};const r=request({query:"คำที่ไม่มีในข้อมูล"}),s=await createPostgresCatalogRepository(pool,{productHybrid:createProductHybridEngine(config(),p)}).search(r),out=mapCatalogSearchResponse(s,"fallback-fixture");
    assert.equal(out.status,"ok");if(out.status==="ok"){assert.equal(out.semantic_available,false);assert.ok(out.warnings.some(w=>w.code==="product_hybrid_network_error"));assert.ok(out.results.every(x=>x.match_type==="alternative"));}
   }));
-  await t.test("HTTP คืน alternative-only แบบ v1 และตรวจ auth/ชนิดค่าก่อนโมเดล",async()=>reader(async()=>{
-   const p=provider(),old=p.embed;p.embed=async input=>{assert.equal(connections,0);assert.equal(inTransaction,false);return old(input);};
-   const catalog=createPostgresCatalogRepository(pool,{productHybrid:createProductHybridEngine(config(),p)}),token="x".repeat(43),app=buildApp({database:null,api:{token},catalog,logger:false});const r=request({query:"คำที่ไม่มีในข้อมูล",limit:5});
+   await t.test("HTTP คืน alternative-only แบบ v1 และตรวจ auth/ชนิดค่าก่อนโมเดล",async()=>reader(async()=>{
+    const p=provider(),old=p.embed;p.embed=async input=>{assert.equal(connections,0);assert.equal(inTransaction,false);return old(input);};
+    const events:SearchTelemetryEvent[]=[];
+    const catalog=createPostgresCatalogRepository(pool,{productHybrid:createProductHybridEngine(config(),p)}),token="x".repeat(43);
+    const app=buildApp({database:null,api:{token},catalog,logger:false,async telemetryWriter(batch){events.push(...batch);}});
+    const r=request({query:"คำที่ไม่มีในข้อมูล",limit:5});
    try{
     assert.equal((await app.inject({method:"POST",url:"/api/search",payload:r})).statusCode,401);assert.equal(p.calls,0);
     assert.equal((await app.inject({method:"POST",url:"/api/search",headers:{authorization:"Bearer "+token},payload:{...r,filters:{category_ids:["TV0108"],price:{max:"1"}}}})).statusCode,400);assert.equal(p.calls,0);
-    const result=await app.inject({method:"POST",url:"/api/search",headers:{authorization:"Bearer "+token},payload:r}),body=result.json();assert.equal(result.statusCode,200);assert.equal(body.version,"1");assert.equal(body.meta.total_matches,0);assert.equal(body.meta.returned_count,5);assert.equal(body.semantic_available,true);assert.equal(validateToolSearchResponse(body).valid,true);assert.ok(body.results.every((x:{match_type:string;unmet_filters:unknown[]})=>x.match_type==="alternative" && x.unmet_filters.length>0));assert.ok(!JSON.stringify(body).includes('"rrf_score"') && !JSON.stringify(body).includes('"embedding"'));
+     const result=await app.inject({method:"POST",url:"/api/search",headers:{authorization:"Bearer "+token},payload:r}),body=result.json();assert.equal(result.statusCode,200);assert.equal(body.version,"1");assert.equal(body.meta.total_matches,0);assert.equal(body.meta.returned_count,5);assert.equal(body.semantic_available,true);assert.equal(validateToolSearchResponse(body).valid,true);assert.ok(body.results.every((x:{match_type:string;unmet_filters:unknown[]})=>x.match_type==="alternative" && x.unmet_filters.length>0));assert.ok(!JSON.stringify(body).includes('"rrf_score"') && !JSON.stringify(body).includes('"embedding"'));
+     await tick();
+     const trace=events.find(event=>event.request_id===body.request_id)?.trace;
+     assert.equal(trace?.engine,"hybrid-v2");
+     assert.equal(trace?.ranking_function,"search_products_hybrid_v2");
+     assert.deepEqual(trace?.ranking.map(hit=>hit.article_id),body.results.map((hit:{product:{article_id:number}})=>hit.product.article_id));
+     assert.ok(trace?.ranking.every(hit=>hit.vector_rank!==null && hit.rrf_score!==null));
+     assert.equal(trace?.counts.matches,0);
+     assert.ok(trace?.stages.some(stage=>stage.stage==="ranking" && stage.calls===1 && stage.failed===0));
+     assert.ok(!JSON.stringify(trace).includes(r.query));
+
+     p.embed=async()=>{throw new EmbeddingError("network_error");};
+     const fallback=await app.inject({method:"POST",url:"/api/search",headers:{authorization:"Bearer "+token},
+      payload:{...r,limit:20}});
+     assert.equal(fallback.statusCode,200);
+     await tick();
+     const actual=events.find(event=>event.request_id===fallback.json().request_id)?.trace;
+     assert.equal(actual?.engine,"keyword-v2");
+     assert.equal(actual?.ranking_function,"search_products_keyword");
+     assert.equal(actual?.fallback,"product_hybrid_network_error");
+     assert.equal(actual?.counts.returned,11);
+     assert.equal(actual?.ranking.length,10);
+     assert.equal(actual?.truncated,true);
+     assert.ok(actual?.ranking.every(hit=>hit.vector_rank===null && hit.rrf_score===null));
    }finally{await app.close();}
   }));
   await t.test("SQL ใช้ไม่ได้เป็น 503 ไม่ใช่ผลค้นว่าง",async()=>{

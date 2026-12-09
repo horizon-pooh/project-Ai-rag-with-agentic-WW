@@ -8,6 +8,7 @@
 | `/metrics?minutes=60` | `window`, `totals`, `by_route`, `by_status_class`, `latency` และ `series` จากข้อมูลที่บันทึกสำเร็จ |
 | `/logs` | `items` เรียงจากล่าสุด และ `next_cursor` สำหรับหน้าถัดไป หรือ `null` เมื่อหมด |
 | `/logs/:request_id` | `item` ที่เก็บไว้สำหรับ Request ID นั้น |
+| `/logs/:request_id/trace` | [Pipeline/Ranking trace](console-search-trace.md) และสถานะ capture ของคำขอนั้น |
 | `/events` | SSE สำหรับรายการ telemetry ของ Search ที่เพิ่งบันทึกสำเร็จในโปรเซสนี้ |
 
 `available` หมายถึง endpoint SSE รับ connection เพิ่มได้ สถานะนี้แยกจาก readiness ของ dependency และสถานะ connected/reconnecting ที่ browser ตรวจเอง `/health`, `/ready` และ `/admin/api/v1/readiness` ยังคงใช้สัญญาเดิม

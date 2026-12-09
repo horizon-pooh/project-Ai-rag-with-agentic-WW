@@ -3,6 +3,7 @@ import type {ToolSearchResponse} from "../types/tool-search.types.js";
 import {parseToolSearchRequest} from "../validation/tool-search.validation.js";
 import {mapCatalogSearchResponse} from "../validation/catalog-response.mapper.js";
 import type {SearchExecution} from "../runtime/search-deadline.js";
+import {traceStage} from "../runtime/search-trace.js";
 export interface CatalogGateway {
   search(input:unknown,execution?:SearchExecution):Promise<CatalogSearchSnapshot>;
   findDetails(article:number,execution?:SearchExecution):Promise<CatalogProductDetails|null>;
@@ -12,7 +13,9 @@ export function createToolApiService(catalog:CatalogGateway) {
   return {
     async search(input:unknown,requestId:string,execution?:SearchExecution):Promise<ToolSearchResponse> {
       execution?.remainingMs();
+      const validated=execution?.trace?.start("validation");
       const parsed=parseToolSearchRequest(input);
+      validated?.(!parsed.valid);
       if(!parsed.valid)return {version:"1",request_id:requestId,status:"invalid_request",issues:parsed.issues};
       const original=parsed.value;
       const infer=!original.filters.category_query && !original.filters.category_ids &&
@@ -21,7 +24,8 @@ export function createToolApiService(catalog:CatalogGateway) {
       const request=infer ? {...original,filters:{...original.filters,category_query:original.query.trim()}} : original;
       const snapshot=await catalog.search(request,execution);
       execution?.remainingMs();
-      const response=mapCatalogSearchResponse(snapshot,requestId);
+      const response=await traceStage(execution?.trace,"response_mapping",async()=>mapCatalogSearchResponse(snapshot,requestId));
+      execution?.trace?.snapshot(snapshot);
       // The inferred scope was supplied by /query, not by a nonexistent input filter.
       if(infer) {
         if(response.status==="ok" || response.status==="no_matches") {

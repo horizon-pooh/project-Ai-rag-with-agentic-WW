@@ -7,13 +7,13 @@ export const STREAM_REPLAY_LIMIT=200;
 /** The boot ID prevents a cursor from a previous process matching a reused sequence. */
 export function createTelemetryStream(capacity=STREAM_REPLAY_LIMIT) {
   const bootId=randomUUID();
-  const buffer=new Map<number,SearchTelemetryEvent>();
+  const buffer=new Map<number,Omit<SearchTelemetryEvent,"trace">>();
   let latest=0;
   const cursor=(sequence:number)=>`${bootId}:${sequence}`;
 
   return {
     publish(batch:readonly SearchTelemetryEvent[]) {
-      for(const event of batch) {
+      for(const {trace:_trace,...event} of batch) {
         buffer.set(++latest,event);
         buffer.delete(latest-capacity);
       }

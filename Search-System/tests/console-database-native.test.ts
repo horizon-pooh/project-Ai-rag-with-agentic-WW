@@ -25,7 +25,7 @@ const exec=promisify(execFile);
 const native=process.env.CONSOLE_DB_TEST_NATIVE==="1";
 const directory=resolve("migrations-console");
 const invalid={code:"CONSOLE_DB_IDENTITY_INVALID"};
-const migrationNames=["0001_console_schema","0002_admin_auth","0003_search_telemetry","0004_playground_history_source"];
+const migrationNames=["0001_console_schema","0002_admin_auth","0003_search_telemetry","0004_playground_history_source","0005_search_execution_trace"];
 
 async function freePort() {
   const server=createServer();
@@ -111,7 +111,7 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
         const {rows:[ledger]}=await migrator.query(`SELECT
           (SELECT count(*)::int FROM console_migrations.checksums) AS checksums,
           (SELECT count(*)::int FROM console_migrations.pgmigrations) AS history`);
-        assert.deepEqual(ledger,{checksums:4,history:4});
+        assert.deepEqual(ledger,{checksums:5,history:5});
       });
       await t.test("runtime passes identity but cannot migrate, create objects or read the ledger",async()=>{
         assert.deepEqual(await runtime.check(),{database:"search_console",role:"search_console_api",readOnly:false});
@@ -306,6 +306,24 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
           assert.equal(captured.json().item.source,"playground");
           assert.equal(captured.json().item.request_summary.has_query,true);
           assert.doesNotMatch(captured.body,/private playground query|private catalog/);
+          assert.equal(captured.json().item.trace,undefined);
+          const tracePath=`/logs/${playgroundId}/trace`;
+          const trace=await get(tracePath);
+          assert.equal(trace.statusCode,200,trace.body);
+          assert.equal(trace.json().search_request_id,playgroundId);
+          assert.equal(trace.json().request_id,trace.headers["x-request-id"]);
+          assert.equal(trace.json().capture,"captured");
+          assert.equal(trace.json().trace.engine,null);
+          assert.ok(trace.json().trace.stages.some((stage:{stage:string})=>stage.stage==="validation"));
+          assert.doesNotMatch(trace.body,/private playground query|private catalog/);
+          assert.equal((await get(`/logs/${requestId}/trace`)).json().capture,"not_captured");
+          const detailsId=randomUUID();
+          await consoleAdmin.query(`INSERT INTO search_console.request_history
+            (request_id,finished_at,route,http_status,duration_ms,outcome)
+            VALUES ($1,now(),'details',404,0,'not_found')`,[detailsId]);
+          assert.equal((await get(`/logs/${detailsId}/trace`)).json().capture,"not_applicable");
+          assert.equal((await get(`/logs/${randomUUID()}/trace`)).statusCode,404);
+          assert.equal((await app.inject({url:`/admin/api/v1${tracePath}`})).statusCode,401);
           assert.deepEqual((await get("/metrics?minutes=10")).json().totals,{requests:1,semantic_requests:0});
           const unavailable=await (async()=>{
             await consoleAdmin.query("REVOKE SELECT ON search_console.request_history FROM search_console_api");

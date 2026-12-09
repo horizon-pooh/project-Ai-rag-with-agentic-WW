@@ -1,3 +1,5 @@
+import type {SearchTrace} from "./search-trace.js";
+
 export type SearchRoute="search"|"details";
 export type SearchSource="public"|"playground";
 export const searchOutcomes=[
@@ -25,6 +27,7 @@ export interface ResponseSummary {
 }
 
 export interface SearchTelemetryEvent {
+  trace?:SearchTrace;
   source?:SearchSource;
   request_id:string;
   route:SearchRoute;
