@@ -18,8 +18,9 @@ import {createTelemetryStream} from "./runtime/telemetry-stream.js";
 import {databaseErrorCode} from "./database/postgres.js";
 import type {ConsoleCatalogReader} from "./repositories/console-catalog.repository.js";
 import {createConsoleJobs} from "./repositories/console-jobs.repository.js";
-import {createDemoPriceSyncPool} from "./config/price-sync.config.js";
+import {createDemoCatalogWriter} from "./config/demo-catalog-writer.config.js";
 import {createPriceSyncRepository} from "./repositories/console-price-sync.repository.js";
+import {createDocumentTransformRepository} from "./repositories/console-document-transform.repository.js";
 
 export interface AppOptions extends SearchRuntimeOptions {
   logger?:boolean;
@@ -45,7 +46,9 @@ export function buildApp(options:AppOptions={}) {
   const consoleAuth=options.consoleAuth??(consoleDb && consoleConfig?
     {config:consoleConfig,store:createConsoleAuthStore(consoleDb)}:null);
   const priceSyncPool=consoleAuth?
-    createDemoPriceSyncPool(process.env,code=>app.log.error({code},"Idle price sync database connection failed")):null;
+    createDemoCatalogWriter("priceSync",process.env,code=>app.log.error({code},"Idle price sync database connection failed")):null;
+  const documentTransformPool=consoleAuth?
+    createDemoCatalogWriter("documentTransform",process.env,code=>app.log.error({code},"Idle transform database connection failed")):null;
  const telemetryStream=consoleAuth && runtime.api && (options.telemetryWriter || consoleDb)?createTelemetryStream():undefined;
  const telemetryReader=consoleDb?createConsoleTelemetryReader(consoleDb):undefined;
  const injectedWriter=options.telemetryWriter;
@@ -63,7 +66,10 @@ export function buildApp(options:AppOptions={}) {
  app.addHook("onClose",async()=>{
   probes.abort();
   try {await telemetry?.close();}
-   finally {try {await runtime.close();} finally {await Promise.all([consoleDb?.close(),priceSyncPool?.end()]);}}
+   finally {
+    try {await runtime.close();}
+    finally {await Promise.all([consoleDb?.close(),priceSyncPool?.end(),documentTransformPool?.end()]);}
+   }
  });
  app.addHook("onRequest",async(request,reply)=>{reply.header("x-request-id",request.id);});
  app.setNotFoundHandler(routeNotFound);
@@ -72,6 +78,7 @@ export function buildApp(options:AppOptions={}) {
   if(consoleAuth)app.register(consoleAuthPlugin,{prefix:"/admin/api/v1",...consoleAuth,telemetryReader,telemetryStream,
      jobs:consoleDb?createConsoleJobs(consoleDb):undefined,
      priceSync:priceSyncPool?createPriceSyncRepository(priceSyncPool):undefined,
+     documentTransform:documentTransformPool?createDocumentTransformRepository(documentTransformPool):undefined,
    catalogInspection:{reader:options.consoleCatalog??runtime.catalogReader,deadlineMs},
    playground:{service:runtime.service,deadlineMs,telemetry},
   readiness:()=>({catalog:catalog(),console:consoleDatabase(),embedding:embedding()})});

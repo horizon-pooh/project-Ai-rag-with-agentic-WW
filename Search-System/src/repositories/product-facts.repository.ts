@@ -107,6 +107,9 @@ export function createProductFactsRepository(client: CatalogClient) {
   };
   return {
     async findMany(ids: readonly number[]): Promise<ProductFacts[]> { return (await load(ids,false)).map(r=>r.product); },
+    async findManyWithEvidence(ids: readonly number[]): Promise<Omit<CatalogProductDetails,"content_sections">[]> {
+      return (await load(ids,false)).map(({content_sections:_,...details})=>details);
+    },
     async findDetails(article: number): Promise<CatalogProductDetails | null> { assertArticle(article);return (await load([article],true))[0]??null; },
   };
 }

@@ -1,0 +1,170 @@
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import {randomUUID} from "node:crypto";
+import {test} from "node:test";
+import Fastify from "fastify";
+import {PGlite} from "@electric-sql/pglite";
+import {vector} from "@electric-sql/pglite-pgvector";
+import {pg_trgm} from "@electric-sql/pglite/contrib/pg_trgm";
+import {pgcrypto} from "@electric-sql/pglite/contrib/pgcrypto";
+import type {PoolClient} from "pg";
+import {consoleAuthPlugin} from "../src/http/console-auth.routes.js";
+import {createDocumentTransformRepository} from "../src/repositories/console-document-transform.repository.js";
+import {registerEmbeddingModel} from "../src/repositories/embedding-backfill.repository.js";
+import type {EmbeddingProfile} from "../src/embeddings/embedding.types.js";
+import {csrfToken,sessionHash} from "../src/services/console-credentials.js";
+import {sha256,type DemoProductDocument} from "../src/services/demo-product-document.js";
+import {TOOL_AJV_OPTIONS} from "../src/validation/tool-search.validation.js";
+
+test("Console Transform reviews raw facts, writes only approved documents and invalidates only changed embedding inputs",async()=>{
+  const bootstrap=new PGlite();
+  let image:Blob;
+  try {
+    await bootstrap.exec("CREATE DATABASE supabase_db_product");
+    image=await bootstrap.dumpDataDir();
+  } finally {await bootstrap.close();}
+  const db=new PGlite({database:"supabase_db_product",loadDataDir:image,extensions:{vector,pg_trgm,pgcrypto}});
+  let released=Promise.resolve();
+  const documentTransform=createDocumentTransformRepository({
+    async connect() {
+      await released;
+      await db.exec("SET SESSION AUTHORIZATION search_document_transform");
+      return {
+        async query(sql:string,values?:unknown[]) {
+          const result=await db.query(sql,values);
+          return {rows:result.rows,rowCount:result.affectedRows};
+        },
+        release(failed:boolean) {
+          released=(async()=>{
+            if(failed)await db.exec("ROLLBACK");
+            await db.exec("SET SESSION AUTHORIZATION postgres");
+          })();
+        },
+      } as unknown as PoolClient;
+    },
+  });
+  const token="a".repeat(43),otherToken="b".repeat(43),origin="http://127.0.0.1:3000";
+  const session={admin:{id:randomUUID(),username:"fixture-admin"},expiresAt:new Date(Date.now()+300_000).toISOString()};
+  const app=Fastify({ajv:{customOptions:TOOL_AJV_OPTIONS},genReqId:()=>randomUUID()});
+  app.register(consoleAuthPlugin,{prefix:"/admin/api/v1",config:{origin,secureCookies:false},documentTransform,
+    readiness:()=>({catalog:{status:"disabled",checked_at:null},console:{status:"disabled",checked_at:null},embedding:{status:"disabled",checked_at:null}}),
+    catalogInspection:{deadlineMs:1000},playground:{service:null,deadlineMs:1000},
+    store:{async findAdmin(){return null;},async beginSession(){return null;},async endSession(){},async recordFailure(){},
+      async findSession(hash){return [token,otherToken].some(value=>sessionHash(value)===hash)?session:null;}},
+  });
+  const route="/admin/api/v1/transform/documents";
+  async function call(path:string,payload:object,sessionToken=token,csrf=csrfToken(sessionToken)){
+    const result=await app.inject({method:"POST",url:`${route}/${path}`,payload,
+      headers:{origin,cookie:`search_console_dev=${sessionToken}`,"x-csrf-token":csrf}});
+    await released;
+    return result;
+  }
+  async function stored(articleId:number) {
+    const {rows:[row]}=await db.query<DemoProductDocument>(`SELECT keyword_text,embedding_text,content_hash,template_version
+      FROM product_search_documents WHERE product_id=$1`,[articleId]);
+    return row;
+  }
+  async function vectorStatus() {
+    const {rows:[row]}=await db.query<{status:string}>("SELECT status FROM product_embeddings WHERE product_id=100000");
+    return row?.status;
+  }
+  async function insertReadyVector() {
+    await db.exec(`INSERT INTO product_embeddings(product_id,model_id,embedding,content_hash,template_version,status,embedded_at)
+      SELECT product_id,'EM0001','[1,0,0]'::extensions.vector,content_hash,template_version,'ready',now()
+      FROM product_search_documents WHERE product_id=100000
+      ON CONFLICT(product_id,model_id) DO UPDATE SET embedding=excluded.embedding,content_hash=excluded.content_hash,
+        template_version=excluded.template_version,status=excluded.status,embedded_at=excluded.embedded_at`);
+  }
+  try {
+    await db.exec("CREATE SCHEMA extensions;CREATE EXTENSION vector WITH SCHEMA extensions;CREATE EXTENSION pgcrypto WITH SCHEMA extensions;CREATE EXTENSION pg_trgm WITH SCHEMA extensions");
+    for(const file of ["metadata.sql","category-resolution.sql","typed-filters.sql","keyword-products.sql","catalog-facts.sql","embedding-storage.sql"])
+      await db.exec(await readFile(`tests/fixtures/${file}`,"utf8"));
+    for(const file of ["0001_search_reader_access.sql","0007_embedding_storage_access.sql"]){
+      const [up]= (await readFile(`migrations/${file}`,"utf8")).split("-- Down Migration");
+      await db.exec(up!);
+    }
+    await db.exec(`CREATE ROLE search_document_transform LOGIN;
+      GRANT catalog_search_reader TO search_document_transform;
+      DELETE FROM product_search_documents WHERE product_id=100001;
+      UPDATE products SET is_mock=false WHERE id=100002;
+      UPDATE categories SET aliases=ARRAY['แอดมินทดสอบ','ชื่อเดิม'] WHERE id='TV0108';`);
+    await db.exec(await readFile("docs/document-transform-demo-setup.sql","utf8"));
+    await db.exec("SET SESSION AUTHORIZATION search_document_transform");
+    try {
+      await assert.rejects(db.exec("UPDATE public.products SET price=0"),{code:"42501"});
+      await assert.rejects(db.exec("UPDATE public.categories SET aliases='{}'"),{code:"42501"});
+      await assert.rejects(db.exec("UPDATE public.product_embeddings SET status='stale'"),{code:"42501"});
+      const denied=await db.exec("UPDATE public.product_search_documents SET keyword_text='hidden' WHERE product_id=100002");
+      assert.equal(denied[0]?.affectedRows,0);
+    } finally {await db.exec("SET SESSION AUTHORIZATION postgres");}
+
+    const profile:EmbeddingProfile={provider:"llama_cpp",model:"fixture",dimensions:3,distanceMetric:"cosine",version:"fixture-v1",
+      pooling:"last",normalization:"server_l2",contextTokens:2048,runtimeVersion:"fixture-build",artifact:"fixture.gguf",
+      query:{prefix:""},document:{prefix:""}};
+    await db.exec("BEGIN");
+    await registerEmbeddingModel(db as unknown as PoolClient,"EM0001",profile,"a".repeat(64));
+    await db.exec("COMMIT");
+    await insertReadyVector();
+
+    assert.equal((await call("preview",{article_ids:[100000]},token,"wrong")).statusCode,403);
+    assert.equal((await call("preview",{article_ids:[100000]}, "c".repeat(43))).statusCode,401);
+    for(const ids of [[100000,100000],[100002],[106045],[199999]])assert.equal((await call("preview",{article_ids:ids})).statusCode,400);
+
+    const before=await stored(100000);
+    const preview=await call("preview",{article_ids:[100001,100000]});
+    assert.equal(preview.statusCode,200,preview.body);
+    const reviewed=preview.json();
+    const [first,second]=reviewed.items;
+    assert.equal(reviewed.mapping.alias_source,"catalog_category");
+    assert.equal(first.raw.article_id,100000);
+    assert.equal(first.status,"changed");
+    assert.equal(second.status,"new");
+    assert.equal(second.before,null);
+    assert.equal(first.output.content_hash,sha256(first.output.embedding_text));
+    assert.match(first.output.keyword_text,/แอดมินทดสอบ/);
+    assert.doesNotMatch(first.output.embedding_text,/แอดมินทดสอบ|20000/);
+    assert.deepEqual(await stored(100000),before);
+    assert.equal(await stored(100001),undefined);
+    assert.equal(await vectorStatus(),"ready");
+    assert.equal((await call("apply",{preview_token:reviewed.preview_token},otherToken)).statusCode,409);
+
+    // Price can change after preview: raw price is visible, but it does not affect the documents.
+    await db.exec("UPDATE products SET price=21990 WHERE id=100000");
+    const apply=await call("apply",{preview_token:reviewed.preview_token});
+    assert.equal(apply.statusCode,200,apply.body);
+    assert.equal(apply.json().changed,2);
+    assert.deepEqual(await stored(100000),first.output);
+    assert.equal(await vectorStatus(),"stale");
+    assert.equal((await call("apply",{preview_token:reviewed.preview_token})).json().changed,0);
+    await insertReadyVector();
+
+    await db.exec("UPDATE products SET price=22990 WHERE id=100000");
+    const priceOnly=(await call("preview",{article_ids:[100000]})).json();
+    assert.equal(priceOnly.items[0].raw.price,22990);
+    assert.deepEqual(priceOnly.items[0].changed_fields,[]);
+    assert.equal((await call("apply",{preview_token:priceOnly.preview_token})).json().changed,0);
+    assert.equal(await vectorStatus(),"ready");
+
+    await db.exec("UPDATE categories SET aliases=array_append(aliases,'ชื่อเพิ่มเติม') WHERE id='TV0108'");
+    const aliasOnly=(await call("preview",{article_ids:[100000]})).json();
+    assert.deepEqual(aliasOnly.items[0].changed_fields,["keyword_text"]);
+    assert.equal((await call("apply",{preview_token:aliasOnly.preview_token})).json().changed,1);
+    assert.equal(await vectorStatus(),"ready");
+    assert.match(String((await stored(100000))?.keyword_text),/ชื่อเพิ่มเติม/);
+    assert.deepEqual((await db.query("SELECT aliases FROM categories WHERE id='TV0108'")).rows[0],
+      {aliases:["แอดมินทดสอบ","ชื่อเดิม","ชื่อเพิ่มเติม"]});
+
+    const outdated=(await call("preview",{article_ids:[100000]})).json();
+    const previous=await stored(100000);
+    await db.exec("UPDATE products SET name_th='ชื่อใหม่' WHERE id=100000");
+    assert.equal((await call("apply",{preview_token:outdated.preview_token})).statusCode,409);
+    assert.deepEqual(await stored(100000),previous);
+    const content=(await call("preview",{article_ids:[100000]})).json();
+    assert.ok(content.items[0].changed_fields.includes("content_hash"));
+    assert.equal((await call("apply",{preview_token:content.preview_token})).json().changed,1);
+    assert.equal(await vectorStatus(),"stale");
+  } finally {
+    try {await app.close();}
+    finally {await released;await db.close();}
+  }
+});
