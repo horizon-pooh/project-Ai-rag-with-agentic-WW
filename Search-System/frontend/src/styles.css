@@ -188,6 +188,16 @@ svg { flex: none; }
 .trace-table th { color: var(--secondary); }
 .trace-table th[scope="row"] { font-weight: 600; }
 .log-meta code { overflow-wrap: anywhere; }
+.catalog-tabs .button[aria-current="page"] { background: var(--selected); }
+.catalog-filters .catalog-check { display: flex; align-items: center; align-self: end; min-height: 44px; gap: 8px; }
+.catalog-check input { width: 20px; height: 20px; min-height: 0; }
+.catalog-row { grid-template-columns: minmax(0,1.4fr) minmax(0,1fr); }
+.catalog-row span, .catalog-fields dd { overflow-wrap: anywhere; }
+.catalog-refresh { margin-top: 10px; }
+.catalog-path { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; list-style: none; }
+.catalog-path li+li::before { content: "›"; margin-inline-end: 8px; color: var(--muted); }
+.catalog-evidence { padding-inline-start: 20px; }
+.catalog-evidence li+li { margin-top: 8px; }
 @media (max-width: 1000px) {
   .log-panels { grid-template-columns: minmax(0,1fr); }
 }

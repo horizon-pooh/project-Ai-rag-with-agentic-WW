@@ -11,6 +11,7 @@ import {Overview} from "./overview.tsx";
 import {SystemLogs} from "./system-logs.tsx";
 import {Playground} from "./playground.tsx";
 import {Requests} from "./requests.tsx";
+import {Catalog} from "./catalog.tsx";
 import {draftFromHistory,type SubmittedDraft} from "./console-playground-api.ts";
 
 const localeKey="search-console.locale";
@@ -79,6 +80,7 @@ export function App(){
         setDraft={value=>{setDraft(value);setHistoryDraft(null);}} remember={setLastSubmission} history={ownsDrafts?historyDraft:null}
         csrf={csrf_token} recheck={auth.recheck} authBusy={auth.busy || !ownsDrafts}/>;
       case "requests":return <Requests key={id} t={t} locale={locale} recheck={auth.recheck} openDraft={openDraft}/>;
+      case "catalog":return <Catalog key={id} t={t} locale={locale} recheck={auth.recheck}/>;
       case "logs":return <SystemLogs key={id} t={t} locale={locale} recheck={auth.recheck}/>;
       default:return <PendingPage t={t}/>;
     }
