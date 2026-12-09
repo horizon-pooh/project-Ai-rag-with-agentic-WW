@@ -143,6 +143,48 @@ svg { flex: none; }
 .activity-bar { display: block; background: var(--accent); border-radius: 4px 4px 0 0; }
 .chart-axis { display: flex; justify-content: space-between; margin-top: 4px; color: var(--muted); font-size: 12px; }
 .overview-logs { margin-top: 12px; }
+.recent-log code, .log-row code, .log-request-id { overflow-wrap: anywhere; }
+.recent-log .shortcut { margin-top: 6px; }
+.system-logs, .log-panels { display: grid; gap: 18px; min-width: 0; }
+.log-panels { grid-template-columns: minmax(0,1.4fr) minmax(0,1fr); align-items: start; }
+.log-panels > div { min-width: 0; }
+.log-filters {
+  display: grid; gap: 10px;
+  grid-template-columns: repeat(auto-fit,minmax(min(100%,180px),1fr));
+}
+.log-filters label { display: grid; align-content: start; gap: 4px; font-size: 14px; color: var(--secondary); }
+.log-filters input, .log-filters select {
+  width: 100%; min-width: 0; min-height: 44px; padding: 6px 9px; font: inherit; color: #f8fafc;
+  background: #0a1120; border: 1px solid var(--border); border-radius: var(--control-radius);
+}
+.log-filters .log-actions { grid-column: 1 / -1; }
+.log-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.log-toolbar { margin-bottom: 14px; }
+.log-toolbar .overview-feed { margin-inline-end: auto; }
+.log-list { list-style: none; padding: 0; margin: 0; }
+.log-row {
+  display: grid; grid-template-columns: minmax(0,1.4fr) minmax(0,1fr) auto; gap: 8px;
+  align-items: center; min-height: 52px; padding: 8px; border-top: 1px solid var(--border);
+  color: var(--secondary); font-size: 13px; text-decoration: none;
+}
+.log-row:hover, .log-row[aria-current="true"], .log-sections button[aria-pressed="true"] {
+  background: var(--selected); color: #fff;
+}
+.log-row strong { color: #f8fafc; }
+.log-page-nav, .log-sections { margin-top: 10px; }
+.log-meta { display: grid; gap: 8px; grid-template-columns: repeat(2,minmax(0,1fr)); }
+.log-meta dt { color: var(--muted); }
+.log-meta dd { margin: 0; }
+.log-json {
+  padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere; color: #e5f0ff;
+  background: #0a1120; border: 1px solid var(--border); border-radius: var(--control-radius);
+}
+@media (max-width: 1000px) {
+  .log-panels { grid-template-columns: minmax(0,1fr); }
+}
+@media (max-width: 480px) {
+  .log-row { grid-template-columns: minmax(0,1fr); gap: 3px; }
+}
 .resource-state { background: #0b1323; border: 1px dashed var(--border); padding: 16px; border-radius: var(--control-radius); }
 .resource-state p { margin: 8px 0 0; color: var(--secondary); font-size: 14px; }
 .shortcuts { display: grid; gap: 6px; }

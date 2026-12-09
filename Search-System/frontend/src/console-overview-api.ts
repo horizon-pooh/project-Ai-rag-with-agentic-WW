@@ -1,11 +1,4 @@
-import {ConsoleAuthError,consoleApiPrefix} from "./console-auth-api.ts";
-
-type JsonObject=Record<string,unknown>;
-const record=(value:unknown):value is JsonObject=>typeof value==="object" && value!==null && !Array.isArray(value);
-const timestamp=(value:unknown):value is string=>typeof value==="string" && Number.isFinite(Date.parse(value));
-const count=(value:unknown):value is number=>typeof value==="number" && Number.isSafeInteger(value) && value>=0;
-const oneOf=<T extends string>(value:unknown,choices:readonly T[]):value is T=>
-  choices.some(choice=>choice===value);
+import {count,oneOf,readMonitoring,record,timestamp,type JsonObject} from "./console-monitoring-client.ts";
 const dependencyStatuses=["disabled","checking","ready","unavailable"] as const;
 const dependencyReasons=["identity_invalid","schema_unavailable","check_failed"] as const;
 
@@ -81,25 +74,9 @@ function metrics(value:JsonObject) {
 export type OverviewStatus=ReturnType<typeof status>;
 export type OverviewMetrics=ReturnType<typeof metrics>;
 export type OverviewDependency=ReturnType<typeof dependency>;
-export const overviewEventsUrl=`${consoleApiPrefix}/events`;
-
 export function createConsoleOverviewApi(fetcher:typeof fetch=fetch) {
-  async function read(path:string,signal:AbortSignal) {
-    const response=await fetcher(`${consoleApiPrefix}/${path}`,{
-      headers:{accept:"application/json"},credentials:"same-origin",cache:"no-store",redirect:"error",
-      signal:AbortSignal.any([signal,AbortSignal.timeout(10_000)]),
-    });
-    if(!/^application\/json(?:;|$)/i.test(response.headers.get("content-type")??""))
-      throw new Error("Unexpected monitoring response");
-    const value:unknown=await response.json();
-    if(!record(value) || value.version!=="1" || typeof value.request_id!=="string")
-      throw new Error("Invalid monitoring response");
-    if(response.status===401 && value.status==="unauthorized")throw new ConsoleAuthError("unauthorized");
-    if(response.status!==200 || value.status!=="ok")throw new Error("Monitoring unavailable");
-    return value;
-  }
   return {
-    async status(signal:AbortSignal){return status(await read("status",signal));},
-    async metrics(signal:AbortSignal){return metrics(await read(`metrics?minutes=${WINDOW_MINUTES}`,signal));},
+    async status(signal:AbortSignal){return status(await readMonitoring(fetcher,"status",signal));},
+    async metrics(signal:AbortSignal){return metrics(await readMonitoring(fetcher,`metrics?minutes=${WINDOW_MINUTES}`,signal));},
   };
 }

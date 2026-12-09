@@ -1,12 +1,12 @@
 import {ConsoleAuthError} from "./console-auth-api.ts";
-import {overviewEventsUrl} from "./console-overview-api.ts";
+import {consoleEventsUrl} from "./console-monitoring-client.ts";
 
 export type Snapshot<T>=
   | {kind:"loading"|"unknown"}
   | {kind:"current"|"lastKnown";data:T;receivedAt:string};
 
 export function watchSnapshot<T>(
-  read:(signal:AbortSignal)=>Promise<T>,intervalMs:number,
+  read:(signal:AbortSignal)=>Promise<T>,intervalMs:number|undefined,
   update:(value:Snapshot<T>)=>void,onUnauthorized:()=>void,
 ) {
   const controller=new AbortController(),{signal}=controller;
@@ -36,7 +36,7 @@ export function watchSnapshot<T>(
     }
   }
 
-  const poll=setInterval(()=>void refresh(),intervalMs);
+  const poll=intervalMs===undefined?undefined:setInterval(()=>void refresh(),intervalMs);
   void refresh();
   return {refresh,close(){controller.abort();clearInterval(poll);}};
 }
@@ -46,21 +46,21 @@ type EventConnection=Pick<EventSource,"readyState"|"addEventListener"|"close">;
 const CLOSED=2;
 const cursorPattern=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:[0-9]{1,16}$/;
 
-/** SSE prompts a fresh snapshot; replayed events never increment counters in the browser. */
-export function watchOverviewFeed(
-  update:(state:FeedState)=>void,refreshMetrics:()=>void,
+/** SSE prompts a fresh snapshot; replayed events are never counted or inserted by the browser. */
+export function watchConsoleFeed(
+  update:(state:FeedState)=>void,refreshSnapshot:()=>void,
   connect:(url:string)=>EventConnection=url=>new EventSource(url),
 ) {
   let source:EventConnection|undefined,listeners:AbortController|undefined;
   let retry:ReturnType<typeof setTimeout>|undefined,refresh:ReturnType<typeof setTimeout>|undefined;
   let cursor:string|undefined;
   const queueRefresh=()=>{
-    refresh??=setTimeout(()=>{refresh=undefined;refreshMetrics();},2_000);
+    refresh??=setTimeout(()=>{refresh=undefined;refreshSnapshot();},2_000);
   };
   function open() {
     listeners=new AbortController();
     const options={signal:listeners.signal};
-    const connection=connect(cursor?`${overviewEventsUrl}?${new URLSearchParams({after:cursor})}`:overviewEventsUrl);
+    const connection=connect(cursor?`${consoleEventsUrl}?${new URLSearchParams({after:cursor})}`:consoleEventsUrl);
     source=connection;
     connection.addEventListener("open",()=>{update("live");queueRefresh();},options);
     connection.addEventListener("error",()=>{

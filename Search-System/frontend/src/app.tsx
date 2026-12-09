@@ -9,6 +9,7 @@ import {AuthScreen,Login} from "./login.tsx";
 import {useConsoleSession} from "./use-console-session.ts";
 import {consoleReturnPath} from "./return-path.ts";
 import {Overview} from "./overview.tsx";
+import {SystemLogs} from "./system-logs.tsx";
 
 const localeKey="search-console.locale";
 const sample='{\n  "query": "ทีวี",\n  "limit": 5\n}';
@@ -40,19 +41,19 @@ function Playground({draft,setDraft,t}:{draft:string;setDraft:(value:string)=>vo
   </div>;
 }
 
-function FilterPreview({kind,value,setValue,t}:{kind:"logs"|"requests";value:string;setValue:(value:string)=>void;t:Translate}){
-  const state=useResource(),isLogs=kind==="logs";
-  return <Panel title={t(isLogs?"logFilter":"requestFilter")}>
-    <label htmlFor={`${kind}-filter`} className="field-label">{t("filterValue")}</label>
+function FilterPreview({value,setValue,t}:{value:string;setValue:(value:string)=>void;t:Translate}){
+  const state=useResource();
+  return <Panel title={t("requestFilter")}>
+    <label htmlFor="requests-filter" className="field-label">{t("filterValue")}</label>
     <div className="filters">
       <div className="search-field">
         <Search size={17} aria-hidden="true"/>
-        <input id={`${kind}-filter`} value={value} onChange={e=>setValue(e.currentTarget.value)}
-          maxLength={120} aria-describedby={`${kind}-hint`}/>
+        <input id="requests-filter" value={value} onChange={e=>setValue(e.currentTarget.value)}
+          maxLength={120} aria-describedby="requests-hint"/>
       </div>
       <button type="button" className="button" onClick={()=>setValue("")} disabled={!value}>{t("clearFilter")}</button>
     </div>
-    <p className="panel-caption" id={`${kind}-hint`}>{t(isLogs?"logFilterHint":"filterHint")}</p>
+    <p className="panel-caption" id="requests-hint">{t("filterHint")}</p>
     <ResourceState state={state} t={t}/>
   </Panel>;
 }
@@ -65,7 +66,6 @@ export function App(){
   const [locale,setLocale]=useState<Locale>(initialLocale);
   const [draft,setDraft]=useState("");
   const [requestFilter,setRequestFilter]=useState("");
-  const [logFilter,setLogFilter]=useState("");
   const [draftOwner,setDraftOwner]=useState<string|null>(null);
   const auth=useConsoleSession();
   const {pathname,search,hash,state:routeState}=useLocation();
@@ -77,7 +77,7 @@ export function App(){
   const admin=auth.state.status==="authenticated"?auth.state.session.admin:null;
   useEffect(()=>{
     if(admin && draftOwner!==admin.id){
-      setDraft("");setRequestFilter("");setLogFilter("");setDraftOwner(admin.id);
+      setDraft("");setRequestFilter("");setDraftOwner(admin.id);
     }
   },[admin,draftOwner]);
   const language={t,locale,setLocale};
@@ -95,15 +95,15 @@ export function App(){
   const ownsDrafts=draftOwner===id;
   const logout=async()=>{
     if(await auth.logout()){
-      setDraft("");setRequestFilter("");setLogFilter("");setDraftOwner(null);
+      setDraft("");setRequestFilter("");setDraftOwner(null);
     }
   };
   const content=(page:ConsolePage)=>{
     switch(page.id){
       case "overview":return <Overview key={id} t={t} locale={locale} recheck={auth.recheck}/>;
       case "playground":return <Playground t={t} draft={ownsDrafts?draft:""} setDraft={setDraft}/>;
-      case "requests":return <FilterPreview t={t} kind="requests" value={ownsDrafts?requestFilter:""} setValue={setRequestFilter}/>;
-      case "logs":return <FilterPreview t={t} kind="logs" value={ownsDrafts?logFilter:""} setValue={setLogFilter}/>;
+      case "requests":return <FilterPreview t={t} value={ownsDrafts?requestFilter:""} setValue={setRequestFilter}/>;
+      case "logs":return <SystemLogs key={id} t={t} locale={locale} recheck={auth.recheck}/>;
       default:return <PendingPage t={t}/>;
     }
   };

@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import {setImmediate as tick} from "node:timers/promises";
 import {ConsoleAuthError} from "../src/console-auth-api.ts";
-import {createConsoleOverviewApi,overviewEventsUrl} from "../src/console-overview-api.ts";
-import {watchOverviewFeed,watchSnapshot,type FeedState,type Snapshot} from "../src/overview-monitoring.ts";
+import {createConsoleOverviewApi} from "../src/console-overview-api.ts";
+import {consoleEventsUrl} from "../src/console-monitoring-client.ts";
+import {watchConsoleFeed,watchSnapshot,type FeedState,type Snapshot} from "../src/overview-monitoring.ts";
 
 const authSignal=new AbortController().signal;
 const json=(fields:object,status=200)=>Response.json({version:"1",request_id:"fixture",status:"ok",...fields},{status});
@@ -112,14 +113,14 @@ test("live and gap events coalesce refreshes; only a closed EventSource is recre
   }
   const states:FeedState[]=[],connections:Array<{url:string;source:Source}>=[];
   let refreshes=0;
-  const close=watchOverviewFeed(state=>states.push(state),()=>refreshes++,url=>{
+  const close=watchConsoleFeed(state=>states.push(state),()=>refreshes++,url=>{
     const source=new Source();
     connections.push({url,source});
     return source;
   });
   try {
     const first=connections[0]!.source;
-    assert.equal(connections[0]?.url,overviewEventsUrl);
+    assert.equal(connections[0]?.url,consoleEventsUrl);
     first.dispatchEvent(new Event("open"));
     const cursor="7c6f17ed-d352-47ea-823e-b8ed43902536:1";
     first.dispatchEvent(new MessageEvent("request",{lastEventId:cursor}));
@@ -132,7 +133,7 @@ test("live and gap events coalesce refreshes; only a closed EventSource is recre
     first.readyState=2;
     first.dispatchEvent(new Event("error"));
     t.mock.timers.tick(5_000);
-    assert.equal(connections[1]?.url,`${overviewEventsUrl}?after=${encodeURIComponent(cursor)}`);
+    assert.equal(connections[1]?.url,`${consoleEventsUrl}?after=${encodeURIComponent(cursor)}`);
     const second=connections[1]!.source;
     second.dispatchEvent(new Event("open"));
     assert.deepEqual(states,["live","reconnecting","reconnecting","live"]);

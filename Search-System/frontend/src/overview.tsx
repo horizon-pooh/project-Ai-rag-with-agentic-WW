@@ -1,41 +1,23 @@
-import {useCallback,useEffect,useRef,useState} from "react";
+import {useCallback} from "react";
 import {ArrowRight,RefreshCw} from "lucide-react";
 import {Link} from "react-router-dom";
 import {Panel} from "./components.tsx";
 import {PageIcon} from "./console-shell.tsx";
 import {createConsoleOverviewApi,type OverviewDependency,type OverviewMetrics} from "./console-overview-api.ts";
+import {createConsoleLogsApi,logHref} from "./console-logs-api.ts";
+import {LiveFeed,useSnapshot} from "./console-monitoring-hooks.tsx";
 import type {Locale,MessageKey,Translate} from "./i18n.ts";
 import {pages} from "./navigation.ts";
-import {watchOverviewFeed,watchSnapshot,type FeedState,type Snapshot} from "./overview-monitoring.ts";
 
 const api=createConsoleOverviewApi();
+const logs=createConsoleLogsApi();
 const reasons={
   identity_invalid:"identityInvalid",schema_unavailable:"schemaUnavailable",check_failed:"dependencyCheckFailed",
 } as const satisfies Record<NonNullable<OverviewDependency["reason"]>,MessageKey>;
 
-function useSnapshot<T>(read:(signal:AbortSignal)=>Promise<T>,interval:number,recheck:()=>void) {
-  const [value,setValue]=useState<Snapshot<T>>({kind:"loading"});
-  const watcher=useRef<ReturnType<typeof watchSnapshot<T>>|null>(null);
-  useEffect(()=>{
-    const current=watchSnapshot(read,interval,setValue,recheck);
-    watcher.current=current;
-    return ()=>{current.close();watcher.current=null;};
-  },[read,interval,recheck]);
-  const refresh=useCallback(()=>{void watcher.current?.refresh();},[]);
-  return {value,refresh};
-}
-
 function HealthBadge({state,t}:{state:"ready"|"degraded"|"checking"|"disabled"|"unavailable"|"unknown";t:Translate}){
   const tone=state==="ready"?"ready":state==="checking"?"loading":state==="unknown" || state==="disabled"?"neutral":"unavailable";
   return <span className={`badge badge-${tone}`}>{t(state==="ready"?"serviceReady":state)}</span>;
-}
-
-function LiveFeed({refresh,t}:{refresh:()=>void;t:Translate}){
-  const [state,setState]=useState<FeedState>("connecting");
-  useEffect(()=>watchOverviewFeed(setState,refresh),[refresh]);
-  return <span className={`badge badge-${state==="live"?"ready":state==="connecting"?"loading":"unavailable"}`}>
-    {t(state)}
-  </span>;
 }
 
 function ActivityChart({metrics,t,locale}:{metrics:OverviewMetrics;t:Translate;locale:Locale}){
@@ -61,8 +43,13 @@ function ActivityChart({metrics,t,locale}:{metrics:OverviewMetrics;t:Translate;l
 
 export function Overview({t,locale,recheck}:{t:Translate;locale:Locale;recheck:()=>void}){
   const status=useSnapshot(api.status,5_000,recheck),metrics=useSnapshot(api.metrics,30_000,recheck);
+  const recent=useSnapshot(logs.latest,30_000,recheck);
+  const refreshActivity=useCallback(()=>{
+    metrics.refresh();recent.refresh();
+  },[metrics.refresh,recent.refresh]);
   const health="data" in status.value?status.value.data:undefined;
   const data="data" in metrics.value?metrics.value.data:undefined;
+  const latest="data" in recent.value?recent.value.data:undefined;
   const format=new Intl.DateTimeFormat(locale,{dateStyle:"short",timeStyle:"medium"});
   const number=new Intl.NumberFormat(locale);
   const time=(date:string)=><time dateTime={date}>{format.format(new Date(date))}</time>;
@@ -79,10 +66,10 @@ export function Overview({t,locale,recheck}:{t:Translate;locale:Locale;recheck:(
     <div className="overview-toolbar">
       <div className="overview-feed" role="status">
         {t("liveFeed")}
-        {health && health.stream!=="disabled"?<LiveFeed refresh={metrics.refresh} t={t}/>:
+        {health && health.stream!=="disabled"?<LiveFeed refresh={refreshActivity} t={t}/>:
           <span className="badge badge-neutral">{t(health?"disabled":"unknown")}</span>}
       </div>
-      <button type="button" className="button" onClick={()=>{status.refresh();metrics.refresh();}}>
+      <button type="button" className="button" onClick={()=>{status.refresh();refreshActivity();}}>
         <RefreshCw size={16} aria-hidden="true"/>{t("refreshOverview")}
       </button>
     </div>
@@ -124,6 +111,13 @@ export function Overview({t,locale,recheck}:{t:Translate;locale:Locale;recheck:(
       <Panel title={t("requestActivity")}>
         {data?<ActivityChart metrics={data} t={t} locale={locale}/>:
           <p className="panel-note muted">{t(metrics.value.kind==="loading"?"loading":"unknown")}</p>}
+        {latest && <div className="recent-log">
+          <p className="panel-caption">{t(recent.value.kind==="lastKnown"?"lastKnown":"latestLogEvent")}</p>
+          <Link className="shortcut" to={logHref(new URLSearchParams(),latest.requestId,null)}>
+            <span>{t("openLogEvent")} <code>{latest.requestId}</code></span>
+            <ArrowRight size={16} aria-hidden="true"/>
+          </Link>
+        </div>}
         <Link className="button overview-logs" to="/logs">{t("openLogs")}<ArrowRight size={16} aria-hidden="true"/></Link>
       </Panel>
       <Panel title={t("shortcuts")}>
