@@ -16,7 +16,7 @@ export class ConsoleAuthError extends Error {
   }
 }
 
-const prefix="/admin/api/v1";
+export const consoleApiPrefix="/admin/api/v1";
 const validSecret=/^[A-Za-z0-9_-]{43}$/;
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
@@ -41,7 +41,7 @@ export function createConsoleAuthApi(fetcher:typeof fetch=fetch) {
     let response:Response;
     let value:unknown;
     try {
-      response=await fetcher(`${prefix}/${path}`,{...options,headers,credentials:"same-origin",cache:"no-store",
+      response=await fetcher(`${consoleApiPrefix}/${path}`,{...options,headers,credentials:"same-origin",cache:"no-store",
         redirect:"error",signal:AbortSignal.any([signal,AbortSignal.timeout(10_000)])});
       if(!/^application\/json(?:;|$)/i.test(response.headers.get("content-type")??""))throw new Error("Unexpected content type");
       value=await response.json();

@@ -109,5 +109,5 @@ export function useConsoleSession(){
     setState({status:"checking"});
     void check();
   }
-  return {state,busy,retry,login,logout};
+  return {state,busy,retry,recheck:check,login,logout};
 }

@@ -1,17 +1,17 @@
 import {useEffect,useState} from "react";
-import {ArrowRight,Braces,Search} from "lucide-react";
+import {Braces,Search} from "lucide-react";
 import {Link,Navigate,Route,Routes,useLocation} from "react-router-dom";
-import {PageHeader,Panel,ResourceBadge,ResourceState,useResource} from "./components.tsx";
-import {ConsoleShell,PageIcon} from "./console-shell.tsx";
-import {isLocale,translate,type Locale,type MessageKey,type Translate} from "./i18n.ts";
+import {PageHeader,Panel,ResourceState,useResource} from "./components.tsx";
+import {ConsoleShell} from "./console-shell.tsx";
+import {isLocale,translate,type Locale,type Translate} from "./i18n.ts";
 import {pages,type ConsolePage} from "./navigation.ts";
 import {AuthScreen,Login} from "./login.tsx";
 import {useConsoleSession} from "./use-console-session.ts";
 import {consoleReturnPath} from "./return-path.ts";
+import {Overview} from "./overview.tsx";
 
 const localeKey="search-console.locale";
 const sample='{\n  "query": "ทีวี",\n  "limit": 5\n}';
-const dependencies:readonly MessageKey[]=["api","database","embedding","worker"];
 
 function initialLocale():Locale {
   try {
@@ -19,24 +19,6 @@ function initialLocale():Locale {
     if(isLocale(stored))return stored;
   } catch { /* Storage may be blocked in preview environments. */ }
   return "en";
-}
-
-function Overview({t}:{t:Translate}){
-  const state=useResource();
-  return <div className="page-grid">
-    <Panel title={t("availability")}>
-      <p className="muted panel-note">{t("notConnected")}</p>
-      <ul className="dependency-list">
-        {dependencies.map(key=><li key={key}><span>{t(key)}</span><ResourceBadge state={state} t={t}/></li>)}
-      </ul>
-      <p className="panel-caption">{t("noSample")}</p>
-    </Panel>
-    <Panel title={t("shortcuts")}>
-      <div className="shortcuts">{pages.filter(page=>["playground","requests","catalog","configuration"].includes(page.id))
-        .map(page=><Link className="shortcut" key={page.id} to={page.path}><PageIcon page={page}/>{t(page.title)}
-          <ArrowRight size={16} aria-hidden="true"/></Link>)}</div>
-    </Panel>
-  </div>;
 }
 
 function Playground({draft,setDraft,t}:{draft:string;setDraft:(value:string)=>void;t:Translate}){
@@ -118,7 +100,7 @@ export function App(){
   };
   const content=(page:ConsolePage)=>{
     switch(page.id){
-      case "overview":return <Overview t={t}/>;
+      case "overview":return <Overview key={id} t={t} locale={locale} recheck={auth.recheck}/>;
       case "playground":return <Playground t={t} draft={ownsDrafts?draft:""} setDraft={setDraft}/>;
       case "requests":return <FilterPreview t={t} kind="requests" value={ownsDrafts?requestFilter:""} setValue={setRequestFilter}/>;
       case "logs":return <FilterPreview t={t} kind="logs" value={ownsDrafts?logFilter:""} setValue={setLogFilter}/>;

@@ -37,6 +37,14 @@ npm run dev
 - ขนาด ≥1200px ใช้ Sidebar เต็ม; 768–1199px ใช้ rail พร้อมปุ่มเปิดเมนู; ต่ำกว่า 768px ใช้ drawer และคอลัมน์เดียว ปิด drawer ด้วย Escape ได้
 - หน้าที่ไม่มี API adapter แสดง **Unavailable** ไม่แสดงข้อมูลจำลองเหมือนข้อมูลจริง `api-resource.ts` แยก Loading สำหรับ loader ที่กำลังทำงานและคืน Unavailable เมื่อเรียกไม่สำเร็จ
 
+### Overview & System Health
+
+หน้า `/console/overview` อ่าน readiness จาก `/status` และตัวชี้วัด 60 นาทีจาก `/metrics` ตาม [Console Monitoring API](../docs/console-monitoring.md) ปุ่มรีเฟรชอ่านทั้งสองส่วน ส่วน SSE ใช้แจ้งให้โหลด metrics ใหม่และแสดงการเชื่อมต่อแยกจาก readiness
+
+- **Last known / ข้อมูลล่าสุดที่อ่านได้** คือ snapshot เดิมเมื่อการอ่านครั้งล่าสุดล้มเหลว ส่วน **Unknown / ไม่ทราบ** หมายถึงยังอ่าน snapshot ไม่สำเร็จ เลข `0` ใช้เมื่อ backend ตอบสำเร็จและไม่มีรายการ
+- `p95` แสดงช่วงของ bucket ที่ API รายงาน กราฟรวมจำนวนคำขอที่บันทึกได้ต่อ 5 นาที Worker แสดง **Unknown** เพราะ API ยังไม่มีสถานะส่วนนี้
+- คำสั่ง local ด้านบนปิด Public Search ดังนั้น stream จะแสดง **Disabled** และ metrics จะมาจากประวัติที่มีอยู่ในฐานทดสอบเท่านั้น หากต้องการสาธิตข้อมูลเข้าใหม่ ให้เปิด Public Search ด้วย mock catalog และ token สำหรับทดสอบบน loopback
+
 ## ตรวจและสาธิต
 
 ```bash

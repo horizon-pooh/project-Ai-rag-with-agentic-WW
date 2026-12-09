@@ -116,6 +116,33 @@ svg { flex: none; }
 .badge-unavailable { color: #fcd68b; background: #332819; border: 1px solid #654b2d; }
 .badge-loading { color: #bfdbfe; background: #12213e; }
 .badge-ready { color: #86efac; background: #153620; }
+.badge-neutral { color: var(--secondary); background: var(--raised); }
+.overview { display: grid; gap: 18px; }
+.overview-toolbar, .overview-feed, .overview-context {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+}
+.overview-toolbar { justify-content: space-between; }
+.overview-feed { color: var(--secondary); font-size: 14px; }
+.overview-context { color: var(--muted); font-size: 13px; margin-bottom: 14px; }
+.overview-dependencies, .overview-metrics {
+  display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,200px),1fr)); gap: 10px;
+}
+.overview-dependencies li, .overview-metrics > div {
+  padding: 12px; border: 1px solid var(--border); border-radius: var(--control-radius);
+  background: #0b1323;
+}
+.overview-dependencies small { display: block; color: var(--muted); font-size: 12px; }
+.overview-metrics { margin: 0; }
+.overview-metrics dt { color: var(--secondary); font-size: 14px; }
+.overview-metrics dd { margin: 3px 0 0; font-size: clamp(17px,2vw,26px); font-weight: 750; }
+.activity-chart {
+  display: grid; grid-template-columns: repeat(12,minmax(0,1fr)); align-items: stretch; gap: clamp(3px,1vw,10px);
+  margin: 0; padding: 0 2px; height: 90px; list-style: none; border-bottom: 1px solid var(--border);
+}
+.activity-chart li { display: flex; flex-direction: column; justify-content: flex-end; }
+.activity-bar { display: block; background: var(--accent); border-radius: 4px 4px 0 0; }
+.chart-axis { display: flex; justify-content: space-between; margin-top: 4px; color: var(--muted); font-size: 12px; }
+.overview-logs { margin-top: 12px; }
 .resource-state { background: #0b1323; border: 1px dashed var(--border); padding: 16px; border-radius: var(--control-radius); }
 .resource-state p { margin: 8px 0 0; color: var(--secondary); font-size: 14px; }
 .shortcuts { display: grid; gap: 6px; }
