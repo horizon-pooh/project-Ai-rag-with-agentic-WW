@@ -13,9 +13,9 @@
 
 งานเขียนแยกจากการตอบ API มี writer ครั้งละหนึ่งงาน คิวรอสูงสุด 64 events และเขียนครั้งละไม่เกิน 16 events เมื่อคิวเต็ม ระบบทิ้ง event ใหม่ เมื่อเขียนล้มเหลว ระบบทิ้ง batch และคิวที่ค้าง แล้วเว้น 5 วินาทีก่อนยอมรับงานใหม่ ไม่ replay และไม่บล็อก Search ตอน shutdown ทิ้งคิวที่เหลือและรอเฉพาะงานเขียนที่กำลังทำ
 
-`search_console.search_metric_minutes` รวมเฉพาะคำขอที่บันทึกสำเร็จแยกตามนาที, route, HTTP status class และช่วง latency มีจำนวนคำขอ, ผลรวม/ค่าสูงสุดของ latency และจำนวนผลค้นที่ระบุว่าใช้ semantic ค่า class `0` หมายถึง client disconnect ส่วน class อื่นคือเลขหลักร้อยของ HTTP status ขอบช่วง latency เป็นมิลลิวินาที `10, 25, 50, 100, 250, 500, 1000, 5000, 15000` (ขอบล่างรวม ขอบบนไม่รวม; bucket `0` คือเวลาต่ำกว่า 10 ms) Metrics เก็บแยกจากเพดาน 200 รายการ ล้างตามนาทีในหน้าต่าง 24 ชั่วโมง และ commit พร้อม history
+`search_console.search_metric_minutes` รวมเฉพาะคำขอที่บันทึกสำเร็จแยกตามนาที, route, HTTP status class และช่วง latency มีจำนวนคำขอ, ผลรวม/ค่าสูงสุดของ latency และจำนวนผลค้นที่ระบุ `semantic_available: true` ค่า class `0` หมายถึง client disconnect ส่วน class อื่นคือเลขหลักร้อยของ HTTP status ขอบช่วง latency เป็นมิลลิวินาที `10, 25, 50, 100, 250, 500, 1000, 5000, 15000` (ขอบล่างรวม ขอบบนไม่รวม; bucket `0` คือเวลาต่ำกว่า 10 ms) Metrics เก็บแยกจากเพดาน 200 รายการ ล้างตามนาทีในหน้าต่าง 24 ชั่วโมง และ commit พร้อม history
 
-ตัวเลขนี้เป็น telemetry แบบ best effort อาจต่ำกว่าปริมาณคำขอจริงเมื่อมีการทิ้ง event ไม่ใช่ตัวนับสำหรับ billing หรือ SLA รอบนี้ยังไม่มี API อ่าน metrics/logs, SSE หรือหน้า history
+ตัวเลขนี้เป็น telemetry แบบ best effort อาจต่ำกว่าปริมาณคำขอจริงเมื่อมีการทิ้ง event ไม่ใช่ตัวนับสำหรับ billing หรือ SLA ผู้ดูแลอ่าน metrics/logs และรับ SSE ได้ตาม [Console Monitoring API](console-monitoring.md)
 
 ## สาธิตบนฐานชั่วคราว
 

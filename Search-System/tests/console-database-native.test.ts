@@ -18,6 +18,7 @@ import {createPostgresCatalogRepository} from "../src/repositories/postgres-cata
 import {setTimeout as delay} from "node:timers/promises";
 import {randomUUID} from "node:crypto";
 import {createSearchTelemetryWriter} from "../src/repositories/search-telemetry.repository.js";
+import {createConsoleTelemetryReader} from "../src/repositories/console-telemetry.repository.js";
 import type {SearchTelemetryEvent} from "../src/runtime/search-telemetry.js";
 
 const exec=promisify(execFile);
@@ -158,7 +159,9 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
         Object.assign(process.env,settings);
         const token="a".repeat(43),authorization=`Bearer ${token}`;
         let app:ReturnType<typeof buildApp>|undefined;
-        const write=createSearchTelemetryWriter(runtime);
+        const published:string[]=[];
+        const write=createSearchTelemetryWriter(runtime,batch=>published.push(...batch.map(row=>row.request_id)));
+        const reader=createConsoleTelemetryReader(runtime);
         const now=Date.now();
         const row=(ms:number):SearchTelemetryEvent=>({
           request_id:randomUUID(),finished_at:new Date(now+ms).toISOString(),
@@ -193,10 +196,31 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
             sum(duration_sum_ms)::int AS duration,sum(semantic_count)::int AS semantic
             FROM search_console.search_metric_minutes WHERE route='search' AND status_class=2 AND latency_bucket=1`)).rows[0];
           assert.deepEqual(metrics,{requests:220,duration:4840,semantic:220});
+          assert.deepEqual(published,entries.map(entry=>entry.request_id));
+          const snapshot=await reader.metrics(60);
+          assert.deepEqual(snapshot.totals,{requests:221,semantic_requests:220});
+          assert.deepEqual(snapshot.by_route,{search:220,details:1});
+          assert.deepEqual(snapshot.by_status_class,[0,0,220,0,1,0]);
+          assert.equal(snapshot.latency.buckets[1]!.from_ms,10);
+          assert.equal(snapshot.latency.p95_bucket,1);
+          assert.equal(snapshot.series.reduce((total,minute)=>total+minute.requests,0),221);
+
+          const [first,last]=entries.slice(-2);
+          await consoleAdmin.query(`UPDATE search_console.request_history
+            SET finished_at=date_trunc('milliseconds',now()) + CASE WHEN request_id=$1
+              THEN interval '1 microsecond' ELSE interval '2 microseconds' END
+            WHERE request_id IN ($1,$2)`,[first!.request_id,last!.request_id]);
+          const page=await reader.logs({limit:1,route:"search",http_status:200,outcome:"ok"});
+          assert.equal(page.items[0]?.request_id,last!.request_id);
+          assert.ok(page.next_cursor);
+          const more=await reader.logs({limit:1,route:"search",http_status:200,cursor:page.next_cursor});
+          assert.equal(more.items[0]?.request_id,first!.request_id);
 
           // Advance age in the fixture, then run the same maintenance path used during idle time.
           await consoleAdmin.query(`UPDATE search_console.request_history SET finished_at=now()-interval '25 hours';
             UPDATE search_console.search_metric_minutes SET minute=minute-interval '25 hours'`);
+          assert.deepEqual(await reader.logs({}),{items:[],next_cursor:null});
+          assert.equal((await reader.metrics(1440)).latency.p95_bucket,null);
           await write([]);
           const remaining=(await consoleAdmin.query(`SELECT
             (SELECT count(*)::int FROM search_console.request_history) AS history,
@@ -247,6 +271,32 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
           assert.notEqual(hash,token);
           const active=await app.inject({url:"/admin/api/v1/session",headers:{cookie}});
           assert.equal(active.statusCode,200);
+          const get=(path:string)=>app!.inject({url:`/admin/api/v1${path}`,headers:{cookie}});
+          const requestId=randomUUID();
+          const finishedAt=new Date().toISOString();
+          await createSearchTelemetryWriter(runtime)([{
+            request_id:requestId,finished_at:finishedAt,route:"search",http_status:503,
+            duration_ms:42,outcome:"search_unavailable",request_summary:null,response_summary:{capture:"redacted",issue_count:1},
+          }]);
+          const logs=await get(`/logs?route=search&http_status=503&limit=1&from=${finishedAt}`);
+          assert.equal(logs.statusCode,200,logs.body);
+          assert.equal(logs.json().items[0].request_id,requestId);
+          assert.equal(logs.json().request_id,logs.headers["x-request-id"]);
+          assert.deepEqual((await get(`/logs?to=${finishedAt}`)).json().items,[]);
+          assert.deepEqual((await get(`/logs/${requestId}`)).json().item,logs.json().items[0]);
+          assert.equal((await get(`/logs/${randomUUID()}`)).statusCode,404);
+          const metrics=await get("/metrics?minutes=10");
+          assert.equal(metrics.statusCode,200,metrics.body);
+          assert.deepEqual(metrics.json().totals,{requests:1,semantic_requests:0});
+          assert.equal(metrics.json().series[0].server_errors,1);
+          const unavailable=await (async()=>{
+            await consoleAdmin.query("REVOKE SELECT ON search_console.request_history FROM search_console_api");
+            try {return await get("/logs");}
+            finally {await consoleAdmin.query("GRANT SELECT ON search_console.request_history TO search_console_api");}
+          })();
+          assert.equal(unavailable.statusCode,503);
+          assert.equal(unavailable.json().status,"console_unavailable");
+          assert.doesNotMatch(unavailable.body,/permission denied|request_history/);
           await consoleAdmin.query("ALTER ROLE search_console_api BYPASSRLS");
           try {
             const suspended=await app.inject({url:"/admin/api/v1/session",headers:{cookie}});

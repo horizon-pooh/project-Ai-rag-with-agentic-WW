@@ -6,6 +6,11 @@ import {objectSchema} from "../schemas/contract-schema.helpers.js";
 import {ADMIN_SECRET,ADMIN_USERNAME,csrfToken,newSessionToken,sessionHash,validCsrf,verifyAdminPassword} from "../services/console-credentials.js";
 import {routeNotFound} from "./not-found.js";
 import type {DependencyState} from "../runtime/dependency-readiness.js";
+import {MAX_LOG_PAGE,MAX_METRIC_MINUTES,type ConsoleTelemetryReader,type LogQuery} from "../repositories/console-telemetry.repository.js";
+import {STREAM_CURSOR_PATTERN,STREAM_REPLAY_LIMIT,type TelemetryStream} from "../runtime/telemetry-stream.js";
+import {createConsoleStreamTransport} from "./console-telemetry-stream.js";
+import {consoleEnvelope as envelope,logDetailSchema,logParamsSchema,logQuerySchema,logsSchema,
+  metricQuerySchema,metricsSchema} from "../schemas/console-telemetry.schema.js";
 
 export interface ConsoleAuthOptions {
   config:ConsoleAuthConfig;
@@ -13,9 +18,8 @@ export interface ConsoleAuthOptions {
 }
 
 const emptyQuery=objectSchema({});
-const envelope={version:{const:"1"},request_id:{type:"string",maxLength:100}};
 const errorSchema=objectSchema({...envelope,status:{enum:[
-  "invalid_request","invalid_credentials","unauthorized","forbidden","rate_limited","console_unavailable",
+  "invalid_request","invalid_credentials","unauthorized","forbidden","rate_limited","console_unavailable","not_found",
 ]}});
 const errors={400:errorSchema,401:errorSchema,403:errorSchema,413:errorSchema,415:errorSchema,429:errorSchema,503:errorSchema};
 const sessionSchema=objectSchema({...envelope,status:{const:"ok"},
@@ -27,11 +31,20 @@ const dependencySchema=objectSchema({
   checked_at:{anyOf:[{type:"string",maxLength:32},{type:"null"}]},
   reason:{enum:["identity_invalid","schema_unavailable","check_failed"]},
 },["status","checked_at"]);
-const readinessSchema=objectSchema({...envelope,status:{enum:["ready","degraded","checking"]},
-  dependencies:objectSchema({catalog:dependencySchema,console:dependencySchema,embedding:dependencySchema})});
+const readinessFields={status:{enum:["ready","degraded","checking"]},
+  dependencies:objectSchema({catalog:dependencySchema,console:dependencySchema,embedding:dependencySchema})};
+const readinessSchema=objectSchema({...envelope,...readinessFields});
+const statusSchema=objectSchema({...envelope,status:{const:"ok"},readiness:objectSchema(readinessFields),stream:objectSchema({
+  status:{enum:["disabled","available","busy"]},scope:{const:"process"},replay_limit:{const:STREAM_REPLAY_LIMIT},
+})});
 
 function errorResponse(request:FastifyRequest,reply:FastifyReply,statusCode:number,status:string) {
   return reply.code(statusCode).send({version:"1",request_id:request.id,status});
+}
+
+function validUtc(instant:string) {
+  const time=new Date(instant);
+  return !instant.startsWith("0000") && Number.isFinite(time.getTime()) && time.toISOString()===instant;
 }
 
 function getToken(request:FastifyRequest,name:string) {
@@ -62,8 +75,14 @@ function loginThrottle() {
 }
 
 type ReadinessSnapshot=Record<"catalog"|"console"|"embedding",DependencyState>;
-export const consoleAuthPlugin:FastifyPluginAsync<ConsoleAuthOptions & {readiness:()=>ReadinessSnapshot}>=async(app,{config,store,readiness})=>{
+type ConsoleOptions=ConsoleAuthOptions & {
+  readiness:()=>ReadinessSnapshot;
+  telemetryReader?:ConsoleTelemetryReader;
+  telemetryStream?:TelemetryStream;
+};
+export const consoleAuthPlugin:FastifyPluginAsync<ConsoleOptions>=async(app,{config,store,readiness,telemetryReader,telemetryStream})=>{
   const cookieName=config.secureCookies?"__Host-search_console":"search_console_dev",claimLogin=loginThrottle();
+  const transport=telemetryStream && createConsoleStreamTransport(app,telemetryStream);
   const cookie=(value:string,maxAge:number)=>
     `${cookieName}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${config.secureCookies?"; Secure":""}`;
   const sameOrigin=async(request:FastifyRequest,reply:FastifyReply)=>{
@@ -82,7 +101,7 @@ export const consoleAuthPlugin:FastifyPluginAsync<ConsoleAuthOptions & {readines
       return errorResponse(request,reply,400,"invalid_request");
     if(error.code==="FST_ERR_CTP_BODY_TOO_LARGE")return errorResponse(request,reply,413,"invalid_request");
     if(error.code==="FST_ERR_CTP_INVALID_MEDIA_TYPE")return errorResponse(request,reply,415,"invalid_request");
-    app.log.error({request_id:request.id,code:databaseErrorCode(error)},"Console authentication unavailable");
+    app.log.error({request_id:request.id,code:databaseErrorCode(error)},"Console request failed");
     return errorResponse(request,reply,503,"console_unavailable");
   });
 
@@ -112,13 +131,76 @@ export const consoleAuthPlugin:FastifyPluginAsync<ConsoleAuthOptions & {readines
     return reply.send(sessionResponse(request,auth.session,auth.token));
   });
 
-  app.get("/readiness",{schema:{querystring:emptyQuery,response:{200:readinessSchema,...errors}}},async(request,reply)=>{
-    if(!await authenticated(request))return errorResponse(request,reply,401,"unauthorized");
+  function readinessSnapshot() {
     const dependencies=readiness();
     const states=Object.values(dependencies);
     const status=states.some(state=>state.status==="unavailable")?"degraded":
       states.some(state=>state.status==="checking")?"checking":"ready";
-    return reply.send({version:"1",request_id:request.id,status,dependencies});
+    return {status,dependencies};
+  }
+
+  app.get("/readiness",{schema:{querystring:emptyQuery,response:{200:readinessSchema,...errors}}},async(request,reply)=>{
+    if(!await authenticated(request))return errorResponse(request,reply,401,"unauthorized");
+    return reply.send({version:"1",request_id:request.id,...readinessSnapshot()});
+  });
+
+  app.get("/status",{schema:{querystring:emptyQuery,response:{200:statusSchema,...errors}}},async(request,reply)=>{
+    if(!await authenticated(request))return errorResponse(request,reply,401,"unauthorized");
+    return reply.send({version:"1",request_id:request.id,status:"ok",readiness:readinessSnapshot(),
+      stream:{status:!transport?"disabled":transport.accepting()?"available":"busy",scope:"process",replay_limit:STREAM_REPLAY_LIMIT}});
+  });
+
+  app.get<{Querystring:{minutes?:string}}>("/metrics",{schema:{querystring:metricQuerySchema,response:{200:metricsSchema,...errors}}},
+    async(request,reply)=>{
+      if(!await authenticated(request))return errorResponse(request,reply,401,"unauthorized");
+      const minutes=Number(request.query.minutes??60);
+      if(minutes>MAX_METRIC_MINUTES)return errorResponse(request,reply,400,"invalid_request");
+      if(!telemetryReader)return errorResponse(request,reply,503,"console_unavailable");
+      const metrics=await telemetryReader.metrics(minutes);
+      return reply.send({version:"1",request_id:request.id,status:"ok",...metrics});
+    });
+
+  app.get<{Querystring:Omit<LogQuery,"limit"|"http_status"> & {limit?:string;http_status?:string}}>
+    ("/logs",{schema:{querystring:logQuerySchema,response:{200:logsSchema,...errors}}},
+    async(request,reply)=>{
+      if(!await authenticated(request))return errorResponse(request,reply,401,"unauthorized");
+      const {cursor,from,to,limit:rawLimit,http_status,...filters}=request.query;
+      const limit=Number(rawLimit??50);
+      if(limit>MAX_LOG_PAGE)return errorResponse(request,reply,400,"invalid_request");
+      if((from && !validUtc(from)) || (to && !validUtc(to)) || (from && to && from>=to))
+        return errorResponse(request,reply,400,"invalid_request");
+      // Validate the calendar portion without rounding away the cursor's microseconds.
+      if(cursor && !validUtc(cursor.slice(0,23)+"Z"))return errorResponse(request,reply,400,"invalid_request");
+      if(!telemetryReader)return errorResponse(request,reply,503,"console_unavailable");
+      const page=await telemetryReader.logs({...filters,from,to,cursor,limit,
+        http_status:http_status===undefined?undefined:Number(http_status)});
+      return reply.send({version:"1",request_id:request.id,status:"ok",...page});
+    });
+
+  app.get<{Params:{request_id:string}}>("/logs/:request_id",{schema:{
+    params:logParamsSchema,querystring:emptyQuery,response:{200:logDetailSchema,404:errorSchema,...errors},
+  }},async(request,reply)=>{
+    if(!await authenticated(request))return errorResponse(request,reply,401,"unauthorized");
+    if(!telemetryReader)return errorResponse(request,reply,503,"console_unavailable");
+    const {items:[item]}=await telemetryReader.logs({request_id:request.params.request_id,limit:1});
+    if(!item)return errorResponse(request,reply,404,"not_found");
+    return reply.send({version:"1",request_id:request.id,status:"ok",item});
+  });
+
+  app.get<{Querystring:{after?:string}}>("/events",{schema:{
+    querystring:objectSchema({after:{type:"string",pattern:STREAM_CURSOR_PATTERN.source}},[]),response:errors,
+  }},async(request,reply)=>{
+    if(request.headers.origin!==undefined && request.headers.origin!==config.origin)
+      return errorResponse(request,reply,403,"forbidden");
+    const auth=await authenticated(request);
+    if(!auth)return errorResponse(request,reply,401,"unauthorized");
+    const resume=request.headers["last-event-id"]??request.query.after;
+    if(resume!==undefined && (typeof resume!=="string" || !STREAM_CURSOR_PATTERN.test(resume)))
+      return errorResponse(request,reply,400,"invalid_request");
+    if(!transport)return errorResponse(request,reply,503,"console_unavailable");
+    if(!transport.accepting())return errorResponse(request,reply.header("retry-after",2),429,"rate_limited");
+    await transport.send(reply,auth.session,()=>store.findSession(auth.hash),resume);
+    return reply;
   });
 
   app.post("/logout",{onRequest:sameOrigin,schema:{querystring:emptyQuery,response:{200:okSchema,...errors}}},async(request,reply)=>{

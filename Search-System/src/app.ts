@@ -13,6 +13,8 @@ import {consoleAuthPlugin,type ConsoleAuthOptions} from "./http/console-auth.rou
 import {createDependencyProbe,type DependencyProbe} from "./runtime/dependency-readiness.js";
 import {createSearchTelemetry,type SearchTelemetryWriter} from "./runtime/search-telemetry.js";
 import {createSearchTelemetryWriter} from "./repositories/search-telemetry.repository.js";
+import {createConsoleTelemetryReader} from "./repositories/console-telemetry.repository.js";
+import {createTelemetryStream} from "./runtime/telemetry-stream.js";
 import {databaseErrorCode} from "./database/postgres.js";
 
 export interface AppOptions extends SearchRuntimeOptions {
@@ -37,7 +39,13 @@ export function buildApp(options:AppOptions={}) {
  const consoleDb=consoleDbConfig?createConsoleDatabase(consoleDbConfig,code=>app.log.error({code},"Idle Console database connection failed")):null;
  const consoleAuth=options.consoleAuth??(consoleDb && consoleConfig?
    {config:consoleConfig,store:createConsoleAuthStore(consoleDb)}:null);
- const writeTelemetry=options.telemetryWriter??(consoleDb?createSearchTelemetryWriter(consoleDb):undefined);
+ const telemetryStream=consoleAuth && runtime.api && (options.telemetryWriter || consoleDb)?createTelemetryStream():undefined;
+ const telemetryReader=consoleDb?createConsoleTelemetryReader(consoleDb):undefined;
+ const injectedWriter=options.telemetryWriter;
+ const writeTelemetry:SearchTelemetryWriter|undefined=injectedWriter?async batch=>{
+   await injectedWriter(batch);
+   telemetryStream?.publish(batch);
+ }:consoleDb?createSearchTelemetryWriter(consoleDb,telemetryStream?.publish):undefined;
  const telemetry=runtime.api && writeTelemetry?createSearchTelemetry(writeTelemetry,
   error=>app.log.warn({code:databaseErrorCode(error)},"Search telemetry batch discarded")):undefined;
  const probes=new AbortController();
@@ -54,7 +62,7 @@ export function buildApp(options:AppOptions={}) {
  app.setNotFoundHandler(routeNotFound);
  if(runtime.api && runtime.service)
   app.register(toolApiPlugin,{prefix:"/api",config:runtime.api,service:runtime.service,deadlineMs,telemetry});
- if(consoleAuth)app.register(consoleAuthPlugin,{prefix:"/admin/api/v1",...consoleAuth,
+ if(consoleAuth)app.register(consoleAuthPlugin,{prefix:"/admin/api/v1",...consoleAuth,telemetryReader,telemetryStream,
   readiness:()=>({catalog:catalog(),console:consoleDatabase(),embedding:embedding()})});
  app.get("/health",async()=>({status:"ok",service:"search-system"}));
  app.get("/ready",async(_request,reply)=>{
