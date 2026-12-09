@@ -42,4 +42,4 @@ node --import tsx --test tests/console-playground.test.ts tests/tool-api.test.ts
 CONSOLE_DB_TEST_NATIVE=1 node --import tsx --test tests/console-database-native.test.ts
 ```
 
-ชุดแรกเปรียบเทียบผล Public API/Playground บน catalog เดียวกัน ตรวจ auth, deadline และตัวอย่างใน OpenAPI ชุด native แสดงประวัติ Playground ด้วย Request ID เดิมและยอด Public Search ที่ไม่เพิ่ม หน้า frontend ที่กด Send และดูผลจริงเป็นงานใน Commit 42
+ชุดแรกเปรียบเทียบผล Public API/Playground บน catalog เดียวกัน ตรวจ auth, deadline และตัวอย่างใน OpenAPI ชุด native แสดงประวัติ Playground ด้วย Request ID เดิมและยอด Public Search ที่ไม่เพิ่ม อ่านวิธีใช้ editor และ response viewer ที่ [คู่มือ frontend](../frontend/README.md#playground)

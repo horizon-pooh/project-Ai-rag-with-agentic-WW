@@ -204,6 +204,18 @@ svg { flex: none; }
   font-family: ui-monospace, SFMono-Regular, monospace; font-size: 14px; white-space: pre; overflow: auto;
 }
 .editor-grid .button { margin-top: 12px; }
+.playground { display: grid; gap: 18px; }
+.playground-example { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.playground-example select {
+  min-width: 0; max-width: 100%; min-height: 44px; padding: 6px 9px; font: inherit; color: #f8fafc;
+  background: #0a1120; border: 1px solid var(--border); border-radius: var(--control-radius);
+}
+.playground-example .button { margin-top: 0; }
+.playground [aria-invalid="true"] { border-color: #e8798a; }
+.playground .auth-error { margin: 10px 0 0; }
+.playground-disclosure { margin-block: 12px; }
+.playground-disclosure summary { cursor: pointer; color: var(--secondary); }
+.playground .log-json { max-height: 36rem; overflow: auto; }
 .field-label { display: block; margin-bottom: 5px; font-size: 14px; color: var(--secondary); }
 .filters { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 .search-field {

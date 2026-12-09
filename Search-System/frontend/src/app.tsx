@@ -1,5 +1,5 @@
 import {useEffect,useState} from "react";
-import {Braces,Search} from "lucide-react";
+import {Search} from "lucide-react";
 import {Link,Navigate,Route,Routes,useLocation} from "react-router-dom";
 import {PageHeader,Panel,ResourceState,useResource} from "./components.tsx";
 import {ConsoleShell} from "./console-shell.tsx";
@@ -10,9 +10,9 @@ import {useConsoleSession} from "./use-console-session.ts";
 import {consoleReturnPath} from "./return-path.ts";
 import {Overview} from "./overview.tsx";
 import {SystemLogs} from "./system-logs.tsx";
+import {Playground} from "./playground.tsx";
 
 const localeKey="search-console.locale";
-const sample='{\n  "query": "ทีวี",\n  "limit": 5\n}';
 
 function initialLocale():Locale {
   try {
@@ -20,25 +20,6 @@ function initialLocale():Locale {
     if(isLocale(stored))return stored;
   } catch { /* Storage may be blocked in preview environments. */ }
   return "en";
-}
-
-function Playground({draft,setDraft,t}:{draft:string;setDraft:(value:string)=>void;t:Translate}){
-  const state=useResource();
-  return <div className="page-grid editor-grid">
-    <Panel title={t("requestDraft")}>
-      <label className="sr-only" htmlFor="request-draft">{t("requestDraft")}</label>
-      <textarea id="request-draft" className="json-input" spellCheck={false} maxLength={64000}
-        value={draft} onChange={e=>setDraft(e.currentTarget.value)} aria-describedby="draft-hint"/>
-      <p className="panel-caption" id="draft-hint">{t("draftHint")}</p>
-      {!draft && <button type="button" className="button" onClick={()=>setDraft(sample)}>
-        <Braces size={16} aria-hidden="true"/>{t("loadExample")}
-      </button>}
-    </Panel>
-    <Panel title={t("response")}>
-      <ResourceState state={state} t={t}/>
-      <p className="panel-caption">{t("responseHint")}</p>
-    </Panel>
-  </div>;
 }
 
 function FilterPreview({value,setValue,t}:{value:string;setValue:(value:string)=>void;t:Translate}){
@@ -91,7 +72,7 @@ export function App(){
   if(pathname==="/login" || pathname==="/")
     return <Navigate to={consoleReturnPath(routeState?.returnTo)} replace/>;
 
-  const {id,username}=auth.state.session.admin;
+  const {admin:{id,username},csrf_token}=auth.state.session;
   const ownsDrafts=draftOwner===id;
   const logout=async()=>{
     if(await auth.logout()){
@@ -101,7 +82,8 @@ export function App(){
   const content=(page:ConsolePage)=>{
     switch(page.id){
       case "overview":return <Overview key={id} t={t} locale={locale} recheck={auth.recheck}/>;
-      case "playground":return <Playground t={t} draft={ownsDrafts?draft:""} setDraft={setDraft}/>;
+      case "playground":return <Playground key={id} t={t} draft={ownsDrafts?draft:""} setDraft={setDraft}
+        csrf={csrf_token} recheck={auth.recheck} authBusy={auth.busy || !ownsDrafts}/>;
       case "requests":return <FilterPreview t={t} value={ownsDrafts?requestFilter:""} setValue={setRequestFilter}/>;
       case "logs":return <SystemLogs key={id} t={t} locale={locale} recheck={auth.recheck}/>;
       default:return <PendingPage t={t}/>;

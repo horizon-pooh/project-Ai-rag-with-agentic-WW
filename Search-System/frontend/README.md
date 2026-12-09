@@ -53,6 +53,12 @@ npm run dev
 
 รายละเอียดมี Summary, Incoming Payload, Response & Error และ Related Events ดูได้เฉพาะสรุปที่ Backend อนุญาต หากไม่มีสรุปจะแสดงว่าไม่ได้บันทึก; ถ้าหาเหตุการณ์ไม่พบจะระบุว่าอาจพ้น retention หรือไม่เคยบันทึก API ชุดนี้ไม่มี payload ดิบ สถานะ `truncated` แยก หรือเหตุการณ์ย่อยของคำขอ
 
+### Playground
+
+เปิด `/console/playground` เพื่อโหลดตัวอย่างจาก OpenAPI หรือแก้ JSON โดยตรง แล้วกด **ส่งคำขอ** เมื่อต้องการรัน ระบบแสดง HTTP status, Search outcome, Response JSON และ Request ID คู่กับ **JSON ที่ส่ง** แม้แก้ draft ต่อหลังส่งแล้ว ถ้า JSON ผิดรูปแบบ draft จะอยู่ครบและจะไม่เรียก API ส่วนข้อผิดพลาดตามสัญญา Search จะแสดงใน response viewer
+
+ใช้ Console session ของ origin เดียวกัน หากเซสชันหมดอายุ ให้เข้าสู่ระบบใหม่และกดส่งเองอีกครั้ง บัญชีเดิมจะได้ draft เดิมกลับมา การรีโหลดจะล้าง draft ในแท็บ ดู [API และวิธีทดสอบ](../docs/console-playground.md) คำสั่ง local ที่ปิด Search ยังอ่าน reference ได้ แต่ส่งแล้วจะได้ `503 search_disabled`
+
 ## ตรวจและสาธิต
 
 ```bash
