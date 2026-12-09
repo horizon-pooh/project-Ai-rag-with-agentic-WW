@@ -5,6 +5,10 @@ export const jobStates=["queued","running","cancel_requested","cancelled","inter
 export type JobState=typeof jobStates[number];
 export type JobScope="products"|"categories";
 export type Checkpoint=Record<string,unknown>;
+export interface EmbeddingJobOptions {
+  mode:"dry_run"|"write";model_id:string;configuration_hash:string;artifact_sha256:string;
+  max_documents:number;max_tokens:number;max_seconds:number;
+}
 type Control="cancel"|"resume"|"retry";
 type EndState="completed"|"failed"|"interrupted"|"cancelled";
 type ErrorCode="lease_expired"|"handler_failed"|"worker_shutdown";
@@ -12,8 +16,9 @@ type Database=Pick<Pool,"connect">;
 type JobRow={
   id:string;number:string;kind:string;scope:JobScope;state:JobState;attempt:number;checkpoint:Checkpoint|null;
   lease_until:Date|null;created_at:Date;updated_at:Date;
+  options:EmbeddingJobOptions|null;
 };
-const columns="id,number,kind,scope,state,attempt,checkpoint,lease_until,created_at,updated_at";
+const columns="id,number,kind,scope,state,attempt,checkpoint,lease_until,created_at,updated_at,options";
 
 export class JobConflict extends Error {}
 
@@ -40,13 +45,14 @@ async function event(client:PoolClient,job:JobRow,kind:string,actor?:{id:string;
 
 export function createConsoleJobs(database:Database) {
   return {
-    submit(kind:string,scope:JobScope,key:string,actor:{id:string;requestId:string}) {
+    submit(kind:string,scope:JobScope,key:string,actor:{id:string;requestId:string},options:EmbeddingJobOptions|null=null) {
       return transaction(database,async client=>{
-        const inserted=(await client.query<JobRow>(`INSERT INTO search_console.jobs(id,owner_id,idempotency_key,kind,scope)
-          VALUES($1,$2,$3,$4,$5) ON CONFLICT(owner_id,idempotency_key) DO NOTHING RETURNING ${columns}`,
-        [randomUUID(),actor.id,key,kind,scope])).rows[0];
+        const inserted=(await client.query<JobRow>(`INSERT INTO search_console.jobs(id,owner_id,idempotency_key,kind,scope,options)
+          VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(owner_id,idempotency_key) DO NOTHING RETURNING ${columns}`,
+        [randomUUID(),actor.id,key,kind,scope,options])).rows[0];
         if(inserted){await event(client,inserted,"queued",actor);return {job:inserted,created:true};}
-        const {rows:[existing]}=await client.query<JobRow>(`SELECT ${columns} FROM search_console.jobs WHERE owner_id=$1 AND idempotency_key=$2`,[actor.id,key]);
+        const {rows:[existing]}=await client.query<JobRow>(`SELECT ${columns} FROM search_console.jobs
+          WHERE owner_id=$1 AND idempotency_key=$2 AND options IS NOT DISTINCT FROM $3::jsonb`,[actor.id,key,options]);
         if(!existing || existing.kind!==kind || existing.scope!==scope)throw new JobConflict("Idempotency key already used");
         return {job:existing,created:false};
       });

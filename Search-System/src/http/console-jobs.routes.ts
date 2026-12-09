@@ -1,7 +1,7 @@
 import type {FastifyPluginAsync,FastifyReply,FastifyRequest} from "fastify";
 import {objectSchema,nullable} from "../schemas/contract-schema.helpers.js";
 import {consoleEnvelope} from "../schemas/console-telemetry.schema.js";
-import {JobConflict,jobStates,type ConsoleJobs,type JobScope} from "../repositories/console-jobs.repository.js";
+import {JobConflict,jobStates,type ConsoleJobs,type EmbeddingJobOptions,type JobScope} from "../repositories/console-jobs.repository.js";
 import {validCsrf} from "../services/console-credentials.js";
 
 type Auth={token:string;session:{admin:{id:string}}};
@@ -11,11 +11,16 @@ const cursor={type:"string",pattern:"^[1-9][0-9]{0,18}$"};
 const pageLimit={type:"string",pattern:"^(?:[1-9]|[1-4][0-9]|50)$"};
 const scope={enum:["products","categories"]};
 const keyPattern=/^[A-Za-z0-9_-]{1,80}$/;
-const kind={const:"verification"};
+const sha={type:"string",pattern:"^[0-9a-f]{64}$"};
+const budget=(maximum:number)=>({type:"integer",minimum:1,maximum});
+const embeddingOptions=objectSchema({mode:{enum:["dry_run","write"]},model_id:{type:"string",pattern:"^EM[0-9]{4}$"},
+  configuration_hash:sha,artifact_sha256:sha,max_documents:budget(1000),max_tokens:budget(1_000_000),max_seconds:budget(3600)});
+type Submission={kind:"verification";scope:JobScope}|{kind:"embedding";scope:JobScope;options:EmbeddingJobOptions};
 const ok={...consoleEnvelope,status:{const:"ok"}};
 const job=objectSchema({
   id:uuid,number:cursor,kind:text,scope,state:{enum:jobStates},attempt:count,
   checkpoint:nullable({type:"object",additionalProperties:true}),
+  options:nullable(embeddingOptions),
   lease_until:nullable(timestamp),created_at:timestamp,updated_at:timestamp,
 });
 const detail=objectSchema({...ok,job,attempts:{type:"array",items:objectSchema({
@@ -48,14 +53,15 @@ export const consoleJobsPlugin:FastifyPluginAsync<{
   const bodyLimit=4096;
   const empty=objectSchema({});
 
-  app.post<{Body:{kind:"verification";scope:JobScope}}>("/",{bodyLimit,schema:{
-    querystring:empty,body:objectSchema({kind,scope}),response:{200:submitResponse,201:submitResponse,...errors},
+  app.post<{Body:Submission}>("/",{bodyLimit,schema:{
+    querystring:empty,body:{oneOf:[objectSchema({kind:{const:"verification"},scope}),
+      objectSchema({kind:{const:"embedding"},scope,options:embeddingOptions})]},response:{200:submitResponse,201:submitResponse,...errors},
   }},async(request,reply)=>{
     const key=request.headers["idempotency-key"];
     if(typeof key!=="string" || !keyPattern.test(key))return replyStatus(request,reply,400,"invalid_request");
     try {
       const {kind,scope}=request.body;
-      const result=await jobs!.submit(kind,scope,key,actors.get(request)!);
+      const result=await jobs!.submit(kind,scope,key,actors.get(request)!,request.body.kind==="embedding"?request.body.options:null);
       return reply.code(result.created?201:200).send({version:"1",request_id:request.id,status:"ok",...result});
     } catch(error){
       if(error instanceof JobConflict)return replyStatus(request,reply,409,"job_conflict");

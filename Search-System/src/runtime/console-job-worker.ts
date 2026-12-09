@@ -2,7 +2,7 @@ import {setTimeout as delay} from "node:timers/promises";
 import type {Checkpoint,JobClaim,WorkerJobs} from "../repositories/console-jobs.repository.js";
 
 export type JobHandler=(context:{
-  job:Pick<JobClaim,"id"|"attempt"|"scope"|"checkpoint">;
+  job:Pick<JobClaim,"id"|"attempt"|"scope"|"checkpoint"|"options">;
   signal:AbortSignal;
   save:(checkpoint:Checkpoint)=>Promise<void>;
 })=>Promise<void>;
@@ -28,7 +28,7 @@ async function runAttempt(store:WorkerJobs,claim:JobClaim,handler:JobHandler,shu
   onError:(error:unknown)=>void) {
   const controller=new AbortController();
   const signal=AbortSignal.any([shutdown,controller.signal]);
-  const {id,attempt,scope,checkpoint}=claim;
+  const {id,attempt,scope,checkpoint,options}=claim;
   let heartbeat:Promise<void>|undefined,lost=false,failed=false,stopped=false;
   function renew(){
     if(stopped || heartbeat)return;
@@ -44,7 +44,7 @@ async function runAttempt(store:WorkerJobs,claim:JobClaim,handler:JobHandler,shu
   const timer=setInterval(renew,heartbeatMs);
   try {
     signal.throwIfAborted();
-    await handler({job:{id,attempt,scope,checkpoint},signal,async save(value){
+    await handler({job:{id,attempt,scope,checkpoint,options},signal,async save(value){
       signal.throwIfAborted();
       if(!await store.save(claim,value)){
         controller.abort();

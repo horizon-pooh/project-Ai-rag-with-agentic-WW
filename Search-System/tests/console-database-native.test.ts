@@ -27,7 +27,7 @@ const exec=promisify(execFile);
 const native=process.env.CONSOLE_DB_TEST_NATIVE==="1";
 const directory=resolve("migrations-console");
 const invalid={code:"CONSOLE_DB_IDENTITY_INVALID"};
-const migrationNames=["0001_console_schema","0002_admin_auth","0003_search_telemetry","0004_playground_history_source","0005_search_execution_trace","0006_durable_jobs"];
+const migrationNames=["0001_console_schema","0002_admin_auth","0003_search_telemetry","0004_playground_history_source","0005_search_execution_trace","0006_durable_jobs","0007_embedding_job_options"];
 
 async function freePort() {
   const server=createServer();
@@ -114,7 +114,7 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
         const {rows:[ledger]}=await migrator.query(`SELECT
           (SELECT count(*)::int FROM console_migrations.checksums) AS checksums,
           (SELECT count(*)::int FROM console_migrations.pgmigrations) AS history`);
-        assert.deepEqual(ledger,{checksums:6,history:6});
+        assert.deepEqual(ledger,{checksums:7,history:7});
       });
       await t.test("runtime passes identity but cannot migrate, create objects or read the ledger",async()=>{
         assert.deepEqual(await runtime.check(),{database:"search_console",role:"search_console_api",readOnly:false});
@@ -408,6 +408,20 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
           const id=parallel[0]!.json().job.id;
           assert.equal(parallel[1]!.json().job.id,id);
           assert.equal((await submit("same-key","categories")).statusCode,409);
+          const embeddingOptions={mode:"dry_run",model_id:"EM0001",configuration_hash:"a".repeat(64),artifact_sha256:"b".repeat(64),
+            max_documents:2,max_tokens:12,max_seconds:30};
+          const submitEmbedding=(options:unknown)=>app.inject({method:"POST",url,headers:{...headers,"idempotency-key":"embedding-key"},
+            payload:{kind:"embedding",scope:"categories",options}});
+          assert.equal((await submitEmbedding({...embeddingOptions,max_tokens:0})).statusCode,400);
+          assert.equal((await submitEmbedding({...embeddingOptions,max_tokens:"12"})).statusCode,400);
+          assert.equal((await submitEmbedding({...embeddingOptions,unexpected:true})).statusCode,400);
+          const embedding=await submitEmbedding(embeddingOptions);
+          assert.equal(embedding.statusCode,201,embedding.body);
+          assert.deepEqual(embedding.json().job.options,embeddingOptions);
+          const duplicate=await submitEmbedding(Object.fromEntries(Object.entries(embeddingOptions).reverse()));
+          assert.equal(duplicate.statusCode,200,duplicate.body);
+          assert.equal(duplicate.json().job.id,embedding.json().job.id);
+          assert.equal((await submitEmbedding({...embeddingOptions,mode:"write"})).statusCode,409);
           const sameScope=(await submit("blocked-scope","products")).json().job.id;
           const otherScope=(await submit("other-scope","categories")).json().job.id;
           const claims=await Promise.all([first.claim(["verification"]),second.claim(["verification"])]);
@@ -491,6 +505,10 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
             assert.deepEqual(cancelled.job.checkpoint,{step:"started"});
             assert.equal(failures.length,0);
           } finally {release();stopCancel.abort();await cancelLoop;}
+          const embeddingClaim=await second.claim(["embedding"]);
+          assert.equal(embeddingClaim?.id,embedding.json().job.id);
+          assert.deepEqual(embeddingClaim?.options,embeddingOptions);
+          assert.equal(await second.finish(embeddingClaim!,"completed"),true);
         } finally {
           stop.abort();
           try {await loop;}

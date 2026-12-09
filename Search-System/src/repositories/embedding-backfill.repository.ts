@@ -70,7 +70,7 @@ export class EmbeddingBackfillRepository {
     "error" in result?result.error:null,"error" in result?result.retrySeconds:null,this.selected.signature]);
   return r.rows.length===1;
  }
- async coverage(kind:DocumentKind,modelId:string) {
+  async coverage(kind:DocumentKind,modelId:string) {
   const s=schema[kind];return (await this.db.query<{total:number;fresh:number;pending:number;failed:number;stale:number}>(`SELECT count(*)::integer AS total,
    count(*) FILTER(WHERE e.status='ready' AND e.${s.storedHash}=d.${s.hash} AND e.template_version=d.template_version AND m.is_active
     AND extensions.vector_dims(e.embedding)=m.dimensions)::integer AS fresh,
@@ -78,7 +78,21 @@ export class EmbeddingBackfillRepository {
    count(*) FILTER(WHERE e.status='stale' OR (e.status='ready' AND (e.${s.storedHash} IS DISTINCT FROM d.${s.hash} OR e.template_version IS DISTINCT FROM d.template_version OR NOT m.is_active)))::integer AS stale
    FROM ${s.documents} d LEFT JOIN ${s.vectors} e ON e.${s.key}=d.${s.key} AND e.model_id=$1
    LEFT JOIN public.embedding_models m ON m.id=e.model_id WHERE ${s.scope}`,[modelId])).rows[0]!;
- }
+  }
+  /** Reconcile a reserved document after a crash without exposing its text or vector. */
+   async reservationIsReady(kind:DocumentKind,doc:Pick<SourceDocument,"id"|"hash"|"template">,modelId:string) {
+    if(this.selected?.id!==modelId)throw new Error("Verify model before reconciling");
+    const s=schema[kind];
+    const {rows}=await this.db.query(`SELECT 1 FROM ${s.documents} d
+      JOIN ${s.vectors} e ON e.${s.key}=d.${s.key} AND e.model_id=$2
+      JOIN public.embedding_models m ON m.id=e.model_id AND m.is_active
+      WHERE d.${s.key}=${idParam(kind)} AND ${s.scope} AND d.${s.hash}=$3 AND d.template_version=$4
+        AND e.status='ready' AND e.${s.storedHash}=d.${s.hash} AND e.template_version=d.template_version
+        AND extensions.vector_dims(e.embedding)=m.dimensions AND abs(extensions.vector_norm(e.embedding)-1)<=0.01
+        AND jsonb_build_array(m.provider,m.model_name,m.dimensions,m.distance_metric,m.settings)=$5::jsonb`,
+    [doc.id,modelId,doc.hash,doc.template,this.selected.signature]);
+    return rows.length===1;
+   }
 }
 /** Owner-only registration: exact rerun permitted; never overwrite or deactivate another configuration. Caller owns transaction. */
 export async function registerEmbeddingModel(db:Database,id:string,profile:EmbeddingProfile,sha:string):Promise<void> {

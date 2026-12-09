@@ -1,6 +1,6 @@
 # Console Jobs API และ worker
 
-งานเก็บในฐาน `search_console` ผ่าน migration `0006_durable_jobs` และใช้ worker แยกโปรเซส งานชนิด `verification` ในชุดนี้ใช้ตรวจว่าระบบ claim และบันทึก checkpoint ได้โดยไม่อ่านหรือแก้ catalog ส่วนตัวรัน Embedding จะเพิ่มใน Commit 48
+งานเก็บในฐาน `search_console` ผ่าน migrations `0006_durable_jobs` และ `0007_embedding_job_options` งาน `verification` ใช้ตรวจคิวโดยไม่เข้าฐานสินค้า ส่วนงาน `embedding` ใช้ backfill runner เดิม
 
 ## API
 
@@ -8,7 +8,7 @@
 
 | คำขอ | พฤติกรรม |
 |---|---|
-| `POST /jobs` | ส่ง `{"kind":"verification","scope":"products"}` (หรือ `categories`) และ header `Idempotency-Key` ความยาว 1–80 ตัว (`A–Z`, `a–z`, `0–9`, `_`, `-`) ได้ `201` สำหรับงานใหม่ |
+| `POST /jobs` | รับ `kind` เป็น `verification` หรือ `embedding` และ `scope` เป็น `products` หรือ `categories` ใช้ header `Idempotency-Key` ความยาว 1–80 ตัว (`A–Z`, `a–z`, `0–9`, `_`, `-`) ได้ `201` สำหรับงานใหม่ |
 | `GET /jobs` | รายการเรียงใหม่ไปเก่าด้วย `after=next_after`; `limit` 1–50 ค่าเริ่มต้น 25 |
 | `GET /jobs/:id` | งาน, 50 attempts ล่าสุด, events เรียงใหม่ไปเก่า และ `next_event_before` ใช้กับ `before`; `limit` จำกัดจำนวน events 1–50 |
 | `POST /jobs/:id/cancel` | ขอหยุดงาน `queued` หรือ `running`; คืน `cancel_requested` จน worker ยืนยัน |
@@ -16,6 +16,22 @@
 | `POST /jobs/:id/retry` | เปลี่ยน `failed` เป็น `queued` ใช้ checkpoint เดิม |
 
 ส่ง POST ควบคุมด้วย `{"attempt": <ค่า attempt ที่อ่านล่าสุด>}`; หมายเลขเริ่มที่ 0 ก่อน claim เมื่อ attempt หรือสถานะไม่ตรงจะได้ `409 job_conflict` เพื่อไม่ให้คำสั่งเก่ากระทบ attempt ใหม่ การ submit ซ้ำด้วย key เดิมของบัญชีเดิมและรายละเอียดเดิมคืน `200` พร้อม Job ID เดิม; เปลี่ยน kind/scope กับ key เดิมได้ `409`
+
+### งาน Embedding
+
+ส่ง `kind: "embedding"`, `scope` และ `options` ที่มีครบทุกฟิลด์:
+
+| ฟิลด์ | ค่า |
+|---|---|
+| `mode` | `dry_run` นับเอกสารและ tokenize โดยไม่เขียนตารางเวกเตอร์; `write` ขอสร้างเวกเตอร์ |
+| `model_id`, `configuration_hash`, `artifact_sha256` | Model ID `EM` + ตัวเลข 4 หลัก และค่า SHA-256 hex ตัวพิมพ์เล็ก 64 ตัวที่ตรงกับ worker และ active model |
+| `max_documents`, `max_tokens`, `max_seconds` | จำนวนเต็ม 1–1,000 เอกสาร, 1–1,000,000 โทเคน, 1–3,600 วินาที |
+
+Dry-run และ write ใช้ Job ID และ idempotency key แยกกัน การเปลี่ยน options กับ key เดิมได้ `409` ทั้งคู่เลือกเอกสารที่ backfill ได้ ณ เวลารัน; scope `products` อ่านเฉพาะสินค้าที่ published
+
+`checkpoint` แสดง cursor (`after`), `progress`, deadline และเหตุผลที่จบรอบ (`stopped`) งบเอกสารและโทเคนสะสมข้าม attempts; เวลานับจาก attempt แรกและรวมเวลาหยุดระหว่าง attempts คำสั่งฐานข้อมูลที่เริ่มไปแล้วอาจจบหลัง deadline ตาม statement timeout ของ connection
+
+ก่อนเขียน worker บันทึกงบและเอกสารที่กำลังทำ (`pending`) เมื่อ Resume หรือ Retry ถ้าเวกเตอร์ที่ commit แล้วตรงกับ source hash, template และ active profile จะนับเป็น `ready` โดยไม่เรียกโมเดลซ้ำ ถ้ายืนยันไม่ได้จะนับ `unconfirmed` และทำเอกสารถัดไปโดยคงงบที่ใช้ไป งานใหม่สามารถเลือกเอกสารที่ยังเข้าหลักเกณฑ์ backfill ได้
 
 ## การ claim และ recovery
 
@@ -41,4 +57,8 @@ node --env-file=.env.console-worker.local --import tsx src/scripts/run-console-w
 # หรือ npm run console:worker เมื่อโหลดตัวแปรจาก environment ไว้แล้ว
 ```
 
+ถ้าจะให้ worker รับ `embedding` ให้เพิ่ม `CONSOLE_EMBEDDING_ENABLED=true` ใน `.env.console-worker.local` แล้วเตรียม `.env.embedding.local` และ `.env.embedding-worker.local` ตามการตั้งค่า backfill เดิม ใช้บัญชี `embedding_worker` สำหรับฐานสินค้า และบัญชี `search_console_worker` สำหรับคิว หากไม่มี worker ที่เปิด Embedding งานชนิดนี้จะคงอยู่ในสถานะ `queued`
+
 ทดสอบการส่งซ้ำ การชน scope การหยุดระหว่างทำงาน และ resume จาก checkpoint ด้วย `CONSOLE_DB_TEST_NATIVE=1 node --import tsx --test tests/console-database-native.test.ts` ซึ่งใช้ cluster ชั่วคราว
+
+ทดสอบ dry-run, budget, source hash และกรณีเวกเตอร์ commit ก่อน checkpoint ด้วย `node --import tsx --test tests/embedding-backfill.test.ts` ซึ่งใช้ catalog fixture และ provider จำลอง
