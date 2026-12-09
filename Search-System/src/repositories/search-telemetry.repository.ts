@@ -15,20 +15,20 @@ export function createSearchTelemetryWriter(database:Pick<Pool,"connect">,
       await client.query("SELECT pg_advisory_xact_lock(18000,37)");
       const result=await client.query<{request_id:string}>(`WITH inserted AS (
         INSERT INTO search_console.request_history
-          (request_id,finished_at,route,http_status,duration_ms,outcome,request_summary,response_summary)
-        SELECT request_id,finished_at,route,http_status,duration_ms,outcome,request_summary,response_summary
+          (request_id,finished_at,route,http_status,duration_ms,outcome,request_summary,response_summary,source)
+        SELECT request_id,finished_at,route,http_status,duration_ms,outcome,request_summary,response_summary,coalesce(source,'public')
         FROM jsonb_to_recordset($1::jsonb) AS events(request_id uuid,finished_at timestamptz,route text,
-          http_status smallint,duration_ms integer,outcome text,request_summary jsonb,response_summary jsonb)
+          http_status smallint,duration_ms integer,outcome text,request_summary jsonb,response_summary jsonb,source text)
         WHERE finished_at > now()-interval '24 hours' AND finished_at <= now()+interval '1 minute'
         ON CONFLICT (request_id) DO NOTHING
-        RETURNING request_id,finished_at,route,http_status,duration_ms,response_summary
+        RETURNING request_id,finished_at,route,http_status,duration_ms,response_summary,source
       ), aggregated AS (
       INSERT INTO search_console.search_metric_minutes AS metrics
         (minute,route,status_class,latency_bucket,request_count,duration_sum_ms,duration_max_ms,semantic_count)
       SELECT date_trunc('minute',finished_at),route,CASE WHEN http_status=499 THEN 0 ELSE http_status/100 END,
         width_bucket(duration_ms,ARRAY[10,25,50,100,250,500,1000,5000,15000]),
         count(*),sum(duration_ms),max(duration_ms),count(*) FILTER (WHERE response_summary->>'semantic_available'='true')
-      FROM inserted GROUP BY 1,2,3,4
+      FROM inserted WHERE source='public' GROUP BY 1,2,3,4
       ON CONFLICT (minute,route,status_class,latency_bucket) DO UPDATE SET
         request_count=metrics.request_count+excluded.request_count,
         duration_sum_ms=metrics.duration_sum_ms+excluded.duration_sum_ms,

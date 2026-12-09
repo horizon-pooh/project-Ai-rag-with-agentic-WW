@@ -25,6 +25,7 @@ export const metricQuerySchema=objectSchema({minutes:positiveQueryInteger},[]);
 
 export const logSchema=objectSchema({
   request_id:requestId,finished_at:timestamp,route,http_status:httpStatus,duration_ms:count,outcome,
+  source:{enum:["public","playground"]},
   request_summary:nullable(objectSchema({
     capture,has_query:boolean,has_semantic_query:boolean,has_exact:boolean,category_id_count:count,
     brand_count:count,feature_count:count,spec_count:count,has_price:boolean,

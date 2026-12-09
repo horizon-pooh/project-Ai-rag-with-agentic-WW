@@ -29,7 +29,7 @@ Metrics เป็นแบบ best effort เมื่อ queue/write มีป�
 
 `limit` มีค่าเริ่มต้น 50 และอยู่ในช่วง `1–100` ส่ง `next_cursor` กลับเป็น `cursor` โดยคงตัวกรองเดิม แต่ละหน้าอ่านประวัติที่ยังอยู่ใน retention ขณะนั้น รายละเอียดที่หาไม่พบตอบ `404 not_found` ซึ่งอาจเกิดจากหมด retention หรือไม่เคย capture ส่วนรายการว่างจาก list ที่อ่านสำเร็จตอบ `200` พร้อม `items: []`
 
-`request_summary` และ `response_summary` เป็นข้อมูลย่อแบบ `capture: "redacted"` หรือ `null` หากไม่มี summary ที่บันทึกไว้ ช่องนี้ไม่คืน payload ดิบหรือข้อความ error ดิบ เมื่ออ่านฐานไม่ได้ให้ใช้สถานะ `503 console_unavailable` แยกจากผลว่าง
+`source` แยก `public` และ `playground` ใน log item และ SSE; metrics รวมเฉพาะ `public` ส่วน `request_summary` และ `response_summary` เป็นข้อมูลย่อแบบ `capture: "redacted"` หรือ `null` หากไม่มี summary ที่บันทึกไว้ ช่องนี้ไม่คืน payload ดิบหรือข้อความ error ดิบ เมื่ออ่านฐานไม่ได้ให้ใช้สถานะ `503 console_unavailable` แยกจากผลว่าง
 
 ### SSE
 

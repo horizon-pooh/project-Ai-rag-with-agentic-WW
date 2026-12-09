@@ -1,5 +1,5 @@
 import type {FastifyInstance,FastifyReply,FastifyRequest} from "fastify";
-import {searchOutcomes,type RequestSummary,type ResponseSummary,type SearchOutcome,type SearchRoute,type SearchTelemetry} from "../runtime/search-telemetry.js";
+import {searchOutcomes,type RequestSummary,type ResponseSummary,type SearchOutcome,type SearchRoute,type SearchSource,type SearchTelemetry} from "../runtime/search-telemetry.js";
 
 type TelemetryContext={
   route:SearchRoute;
@@ -37,8 +37,8 @@ function responseSummary(payload:Record<string,unknown>):ResponseSummary {
   return summary;
 }
 
-/** Register after Bearer auth. Use route IDs and summaries, never URL/body/header text. */
-export function registerSearchTelemetry(app:FastifyInstance,telemetry:SearchTelemetry) {
+/** Register after auth. Store route IDs and summaries, never URL/body/header text. */
+export function registerSearchTelemetry(app:FastifyInstance,telemetry:SearchTelemetry,source:SearchSource="public") {
   const contexts=new WeakMap<FastifyRequest,TelemetryContext>();
   function complete(request:FastifyRequest,reply:FastifyReply,disconnected:boolean){
     const context=contexts.get(request);
@@ -48,7 +48,7 @@ export function registerSearchTelemetry(app:FastifyInstance,telemetry:SearchTele
     const status=disconnected?499:reply.statusCode;
     const sameResponse=!disconnected && context.responseStatus===status;
     telemetry.record({
-      request_id:request.id,route:context.route,http_status:status,finished_at:new Date().toISOString(),
+      request_id:request.id,source,route:context.route,http_status:status,finished_at:new Date().toISOString(),
       duration_ms:Math.min(3_600_000,Math.max(0,Math.round(reply.elapsedTime||0))),
       outcome:disconnected?"client_disconnected":sameResponse?context.outcome:"other",
       request_summary:context.requestSummary,response_summary:sameResponse?context.responseSummary:null,

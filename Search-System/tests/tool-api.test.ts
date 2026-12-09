@@ -17,6 +17,7 @@ import type {CatalogPool} from "../src/types/catalog-read.types.js";
 import type {CatalogGateway} from "../src/services/tool-api.service.js";
 import type {DatabaseIdentity} from "../src/database/postgres.js";
 import {createQueryEmbeddingCache} from "../src/embeddings/query-embedding-cache.js";
+import {csrfToken,sessionHash} from "../src/services/console-credentials.js";
 
 const token="test-only-caller-token-abcdefghijklmnopqrstuvwxyz1234567890";
 const auth={authorization:"Bearer "+token};
@@ -28,7 +29,14 @@ test("authenticated Tool API end-to-end with SQL/RLS/real repository",async t=>{
   const r=args?.length?await db.query(sql,args):(await db.exec(sql)).at(-1);return {rows:r?.rows??[],rowCount:r?.affectedRows??0};
  },release(){}} as unknown as PoolClient;
  const repo=createPostgresCatalogRepository({async connect(){checkouts++;return client;}} as CatalogPool);
- const app=buildApp({database:null,api:{token},catalog:repo,logger:false});
+ const origin="http://127.0.0.1:5173",sessionToken="s".repeat(43);
+ const app=buildApp({database:null,api:{token},catalog:repo,logger:false,
+  consoleAuth:{config:{origin,secureCookies:false},store:{
+   async findAdmin(){return null;},async beginSession(){return null;},async recordFailure(){},async endSession(){},
+   async findSession(hash){return hash===sessionHash(sessionToken)?
+    {admin:{id:"f401e5d8-7930-4831-8a11-3538c0b02850",username:"fixture-admin"},expiresAt:"2030-01-01T00:00:00.000Z"}:null;},
+  }},
+ });
  const search=(payload:unknown,headers:Record<string,string>=auth)=>app.inject({method:"POST",url:"/api/search",headers,payload:payload as object});
  try {
   for(const name of ["metadata.sql","category-resolution.sql","typed-filters.sql","keyword-products.sql","catalog-facts.sql"])
@@ -57,7 +65,7 @@ test("authenticated Tool API end-to-end with SQL/RLS/real repository",async t=>{
   await t.test("auth runs before parsing malformed JSON",async()=>{
    const r=await app.inject({method:"POST",url:"/api/search",headers:{"content-type":"application/json"},payload:"{ broken"});assert.equal(r.statusCode,401);
   });
-  await t.test("old human-name JSON works through the real SQL path",async()=>{
+   await t.test("old human-name JSON works through the real SQL path",async()=>{
    const r=await search({query:"ทีวี",semantic_query:"ดูหนัง",filters:{category_query:"ทีวี OLED",price:{max:25000},specs:[{attribute_query:"ขนาดหน้าจอ",op:"eq",value:55,unit:"นิ้ว"}]},limit:5});
    assert.equal(r.statusCode,200);const body=r.json();assert.equal(validateToolSearchResponse(body).valid,true);
    assert.equal(body.semantic_available,false);assert.equal(body.results.length,5);assert.equal(body.results[0].product.article_id,100000);
@@ -99,6 +107,20 @@ test("authenticated Tool API end-to-end with SQL/RLS/real repository",async t=>{
    {query:"ทีวี",filters:{specs:[{attribute_query:"คุณสมบัติ",op:"eq",value:"false",unit:"x"}]}}])
    await t.test("strict request validation "+JSON.stringify(payload),async()=>{
     const before=checkouts;const r=await search(payload);assert.equal(r.statusCode,400);assert.equal(r.json().status,"invalid_request");assert.equal(checkouts,before);
+   });
+   await t.test("Playground and Public API agree on ranked results, clarification and conflict with the same catalog",async()=>{
+    for(const payload of [{query:"ทีวี",semantic_query:"ดูหนัง",limit:5},{semantic_query:"ดูหนัง"},
+      {filters:{category_query:"ทีวี OLED",category_ids:["TV0109"]}}]) {
+     const external=await search(payload);
+     const admin=await app.inject({method:"POST",url:"/admin/api/v1/playground/search",payload,
+      headers:{cookie:`search_console_dev=${sessionToken}`,origin,"x-csrf-token":csrfToken(sessionToken)}});
+     assert.equal(admin.statusCode,external.statusCode,admin.body);
+     const {request_id:externalId,...externalBody}=external.json();
+     const {request_id:adminId,...adminBody}=admin.json();
+     assert.deepEqual(adminBody,externalBody);
+     assert.notEqual(adminId,externalId);
+     assert.equal(adminId,admin.headers["x-request-id"]);
+    }
    });
   await t.test("invalid nested property reports original JSON Pointer",async()=>{
    const r=await search({query:"ทีวี",filters:{price:{wrong:1}}});assert.ok(r.json().issues.some((i:{path:string})=>i.path==="/filters/price/wrong"));

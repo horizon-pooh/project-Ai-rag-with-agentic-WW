@@ -45,7 +45,7 @@ export function createConsoleTelemetryReader(database:Pick<Pool,"connect">) {
     async logs({route,outcome,http_status,request_id,from,to,cursor,limit=50}:LogQuery) {
       const [beforeTime,beforeId]=cursor?.split("~")??[];
       const rows=await read(async client=>(await client.query<SearchTelemetryEvent>(`
-        SELECT request_id,route,http_status,duration_ms,outcome,request_summary,response_summary,
+        SELECT request_id,route,http_status,duration_ms,outcome,request_summary,response_summary,source,
           to_char(finished_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS finished_at
         FROM search_console.request_history
         WHERE finished_at>now()-interval '24 hours'

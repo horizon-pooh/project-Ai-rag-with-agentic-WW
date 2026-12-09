@@ -1,4 +1,5 @@
 export type SearchRoute="search"|"details";
+export type SearchSource="public"|"playground";
 export const searchOutcomes=[
   "ok","no_matches","needs_clarification","not_found","invalid_request","constraint_conflict","search_unavailable","client_disconnected","other",
 ] as const;
@@ -24,6 +25,7 @@ export interface ResponseSummary {
 }
 
 export interface SearchTelemetryEvent {
+  source?:SearchSource;
   request_id:string;
   route:SearchRoute;
   finished_at:string;

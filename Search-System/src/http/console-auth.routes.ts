@@ -9,6 +9,11 @@ import type {DependencyState} from "../runtime/dependency-readiness.js";
 import {MAX_LOG_PAGE,MAX_METRIC_MINUTES,type ConsoleTelemetryReader,type LogQuery} from "../repositories/console-telemetry.repository.js";
 import {STREAM_CURSOR_PATTERN,STREAM_REPLAY_LIMIT,type TelemetryStream} from "../runtime/telemetry-stream.js";
 import {createConsoleStreamTransport} from "./console-telemetry-stream.js";
+import {PLAYGROUND_REFERENCE_PATH,PLAYGROUND_SEARCH_PATH,playgroundAccessError,playgroundOpenApiDocument} from "../deployment/playground-openapi.js";
+import {searchHttpError,searchPostHandler,searchPostSchema} from "./search-post.js";
+import {registerSearchTelemetry} from "./search-telemetry.hooks.js";
+import type {SearchTelemetry} from "../runtime/search-telemetry.js";
+import type {ToolApiService} from "../services/tool-api.service.js";
 import {consoleEnvelope as envelope,logDetailSchema,logParamsSchema,logQuerySchema,logsSchema,
   metricQuerySchema,metricsSchema} from "../schemas/console-telemetry.schema.js";
 
@@ -79,8 +84,9 @@ type ConsoleOptions=ConsoleAuthOptions & {
   readiness:()=>ReadinessSnapshot;
   telemetryReader?:ConsoleTelemetryReader;
   telemetryStream?:TelemetryStream;
+  playground:{service:ToolApiService|null;deadlineMs:number;telemetry?:SearchTelemetry};
 };
-export const consoleAuthPlugin:FastifyPluginAsync<ConsoleOptions>=async(app,{config,store,readiness,telemetryReader,telemetryStream})=>{
+export const consoleAuthPlugin:FastifyPluginAsync<ConsoleOptions>=async(app,{config,store,readiness,telemetryReader,telemetryStream,playground})=>{
   const cookieName=config.secureCookies?"__Host-search_console":"search_console_dev",claimLogin=loginThrottle();
   const transport=telemetryStream && createConsoleStreamTransport(app,telemetryStream);
   const cookie=(value:string,maxAge:number)=>
@@ -129,6 +135,37 @@ export const consoleAuthPlugin:FastifyPluginAsync<ConsoleOptions>=async(app,{con
     const auth=await authenticated(request);
     if(!auth)return errorResponse(request,reply,401,"unauthorized");
     return reply.send(sessionResponse(request,auth.session,auth.token));
+  });
+
+  const reference=playgroundOpenApiDocument(cookieName);
+  app.get(PLAYGROUND_REFERENCE_PATH,{schema:{querystring:emptyQuery,response:errors}},async(request,reply)=>{
+    if(!await authenticated(request))return errorResponse(request,reply,401,"unauthorized");
+    return reply.send(reference);
+  });
+
+  app.register(async child=>{
+    child.setErrorHandler(searchHttpError);
+    child.addHook("onRequest",async(request,reply)=>{
+      if(request.headers.origin!==config.origin)return errorResponse(request,reply,403,"forbidden");
+      let auth:Awaited<ReturnType<typeof authenticated>>;
+      try {auth=await authenticated(request);}
+      catch(error){
+        request.log.error({code:databaseErrorCode(error)},"Playground session check failed");
+        return reply.code(503).send({version:"1",request_id:request.id,status:"search_unavailable",
+          issues:[{path:"/",code:"console_unavailable",message:"Console session could not be checked"}]});
+      }
+      if(!auth)return errorResponse(request,reply,401,"unauthorized");
+      if(!validCsrf(request.headers["x-csrf-token"],auth.token))return errorResponse(request,reply,403,"forbidden");
+    });
+    if(playground.telemetry)registerSearchTelemetry(child,playground.telemetry,"playground");
+    child.post(PLAYGROUND_SEARCH_PATH,{
+      onRequest:async(request)=>{
+        if(!/^application\/json(?:\s*;|$)/i.test(request.headers["content-type"]??""))
+          throw Object.assign(new Error("Playground accepts JSON only"),{code:"FST_ERR_CTP_INVALID_MEDIA_TYPE"});
+      },
+      config:{telemetryRoute:"search"},
+      schema:{...searchPostSchema,response:{...searchPostSchema.response,401:playgroundAccessError,403:playgroundAccessError}},
+    },searchPostHandler(playground.service,playground.deadlineMs));
   });
 
   function readinessSnapshot() {

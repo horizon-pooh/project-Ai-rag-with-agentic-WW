@@ -25,7 +25,7 @@ const exec=promisify(execFile);
 const native=process.env.CONSOLE_DB_TEST_NATIVE==="1";
 const directory=resolve("migrations-console");
 const invalid={code:"CONSOLE_DB_IDENTITY_INVALID"};
-const migrationNames=["0001_console_schema","0002_admin_auth","0003_search_telemetry"];
+const migrationNames=["0001_console_schema","0002_admin_auth","0003_search_telemetry","0004_playground_history_source"];
 
 async function freePort() {
   const server=createServer();
@@ -111,7 +111,7 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
         const {rows:[ledger]}=await migrator.query(`SELECT
           (SELECT count(*)::int FROM console_migrations.checksums) AS checksums,
           (SELECT count(*)::int FROM console_migrations.pgmigrations) AS history`);
-        assert.deepEqual(ledger,{checksums:3,history:3});
+        assert.deepEqual(ledger,{checksums:4,history:4});
       });
       await t.test("runtime passes identity but cannot migrate, create objects or read the ledger",async()=>{
         assert.deepEqual(await runtime.check(),{database:"search_console",role:"search_console_api",readOnly:false});
@@ -258,7 +258,9 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
         Object.assign(process.env,settings);
         let app:ReturnType<typeof buildApp>|undefined;
         try{
-          app=buildApp({database:null,api:null,logger:false});
+           app=buildApp({database:null,api:{token:"a".repeat(43)},logger:false,catalog:{
+             async search(){throw new Error("fixture private catalog failure");},async findDetails(){return null;},
+           }});
           const login=(pass:string)=>app!.inject({method:"POST",url:"/admin/api/v1/login",
             payload:{username,password:pass},headers:{origin}});
           assert.equal((await login("not-the-password")).statusCode,401);
@@ -289,6 +291,22 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
           assert.equal(metrics.statusCode,200,metrics.body);
           assert.deepEqual(metrics.json().totals,{requests:1,semantic_requests:0});
           assert.equal(metrics.json().series[0].server_errors,1);
+          assert.equal(logs.json().items[0].source,"public");
+          const playground=await app.inject({method:"POST",url:"/admin/api/v1/playground/search",
+            headers:{origin,cookie,"x-csrf-token":first.json().csrf_token},payload:{query:"private playground query"}});
+          assert.equal(playground.statusCode,503,playground.body);
+          const playgroundId=playground.json().request_id;
+          let captured=await get(`/logs/${playgroundId}`);
+          const captureDeadline=performance.now()+2500;
+          while(captured.statusCode===404 && performance.now()<captureDeadline){
+            await delay(10);
+            captured=await get(`/logs/${playgroundId}`);
+          }
+          assert.equal(captured.statusCode,200,captured.body);
+          assert.equal(captured.json().item.source,"playground");
+          assert.equal(captured.json().item.request_summary.has_query,true);
+          assert.doesNotMatch(captured.body,/private playground query|private catalog/);
+          assert.deepEqual((await get("/metrics?minutes=10")).json().totals,{requests:1,semantic_requests:0});
           const unavailable=await (async()=>{
             await consoleAdmin.query("REVOKE SELECT ON search_console.request_history FROM search_console_api");
             try {return await get("/logs");}
