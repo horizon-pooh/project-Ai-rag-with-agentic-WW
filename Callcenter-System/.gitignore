@@ -1,0 +1,13 @@
+# secrets: never in the repository
+.env
+.claude/settings.local.json
+
+# customer data: backups (.dump), logs, test outputs
+data/
+
+# generated
+__pycache__/
+*.pyc
+web/node_modules/
+web/dist/
+*.tsbuildinfo

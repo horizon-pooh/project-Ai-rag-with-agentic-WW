@@ -4,6 +4,7 @@
 
 - `Line-System/` — ระบบ LINE/Python; อ่าน `Line-System/CLAUDE.md` ก่อนแก้
 - `Search-System/` — ระบบค้นหา TypeScript; ดู `Search-System/README.md`
+- `Callcenter-System/` — LINE OA หลายสาขา + เว็บเจ้าหน้าที่ (Python + React); ดู `Callcenter-System/README.md`
 - `docs/` — เอกสารภาพรวมและการเชื่อมสองระบบ
 
 รันคำสั่งจากโฟลเดอร์ระบบนั้น แยก dependencies, env, tests และ migrations ไม่รวมฐานข้อมูลหรือ Docker stacks โดยอัตโนมัติ
