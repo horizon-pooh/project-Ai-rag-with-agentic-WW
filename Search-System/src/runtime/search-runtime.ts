@@ -12,6 +12,7 @@ import {createProductHybridEngine,type ProductHybridEngine} from "../services/pr
 import {createToolApiService,type CatalogGateway} from "../services/tool-api.service.js";
 import {createLlamaEmbeddingProvider} from "../embeddings/llama-embedding.provider.js";
 import type {DependencyProbe} from "./dependency-readiness.js";
+import {createConsoleCatalogReader} from "../repositories/console-catalog.repository.js";
 
 export interface SearchRuntimeOptions {
   database?: (DatabaseLifecycle & {pool?:Pool}) | null;
@@ -56,6 +57,9 @@ export function createSearchRuntime(options:SearchRuntimeOptions,env:NodeJS.Proc
   return {
     api,
     service,
+    catalogReader:managedDatabase?createConsoleCatalogReader(managedDatabase.pool,managedDatabase.verify,{
+      product:hybridConfig,category:semanticConfig,
+    }):undefined,
     checkModel,
     async checkInjectedDatabase() { await options.database?.check(); },
     checkCatalog:database?async()=>{

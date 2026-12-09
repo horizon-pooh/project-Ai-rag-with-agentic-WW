@@ -394,11 +394,14 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
         await assert.rejects(repo.findDetails(100000),{code:"CATALOG_DB_IDENTITY_INVALID"});
         await db.close();
         await root.query("CREATE ROLE catalog_search_reader; GRANT catalog_search_reader TO search_api");
-        await catalog.query(`CREATE SCHEMA catalog_search;
+         await catalog.query(`CREATE SCHEMA catalog_search;
           CREATE FUNCTION catalog_search.search_products_keyword(text[],jsonb) RETURNS jsonb LANGUAGE sql AS 'SELECT NULL::jsonb';
           CREATE FUNCTION catalog_search.category_id_scope(text[]) RETURNS jsonb LANGUAGE sql AS 'SELECT NULL::jsonb';
           GRANT USAGE ON SCHEMA catalog_search TO search_api;
-          REVOKE CREATE ON SCHEMA public FROM PUBLIC`);
+           REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+           CREATE TABLE public.categories (id text PRIMARY KEY,parent_id text,level integer,name_th text,name_en text);
+           INSERT INTO public.categories VALUES ('TV0000',NULL,1,'fixture category',NULL);
+           GRANT SELECT ON public.categories TO catalog_search_reader`);
         const settings={DATA_SOURCE:"postgres",SEARCH_DATABASE_URL:`postgresql://search_api@127.0.0.1:${port}/supabase_db_product`,
           SEARCH_DATABASE_PASSWORD:catalogPass};
         const previous=Object.fromEntries(Object.keys(settings).map(key=>[key,process.env[key]]));
@@ -415,18 +418,33 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
         };
         try {
           await root.query("REVOKE CONNECT ON DATABASE supabase_db_product FROM search_api");
-          app=buildApp({api:{token},consoleAuth:null,logger:false,readinessNow:()=>now});
+           const consoleToken="c".repeat(43);
+           app=buildApp({api:{token},logger:false,readinessNow:()=>now,consoleAuth:{
+             config:{origin:"http://127.0.0.1:3000",secureCookies:false},store:{
+               async findAdmin(){return null;},async beginSession(){return null;},async endSession(){},async recordFailure(){},
+               async findSession(hash){return hash===sessionHash(consoleToken)?{
+                 admin:{id:"f401e5d8-7930-4831-8a11-3538c0b02850",username:"fixture-admin"},
+                 expiresAt:new Date(Date.now()+60_000).toISOString(),
+               }:null;},
+             },
+           }});
+           const categories=()=>app!.inject({url:"/admin/api/v1/catalog/categories",headers:{cookie:`search_console_dev=${consoleToken}`}});
           assert.equal((await app.inject({url:"/health"})).statusCode,200);
           assert.equal((await app.inject({url:"/ready"})).statusCode,503);
           // An actual Search request while CONNECT is denied must be sanitized.
           const details=()=>app!.inject({url:"/api/products/100000",headers:{authorization:`Bearer ${token}`}});
-          assert.equal((await details()).json().status,"search_unavailable");
+           assert.equal((await details()).json().status,"search_unavailable");
+           assert.equal((await categories()).json().status,"catalog_unavailable");
           await root.query("GRANT CONNECT ON DATABASE supabase_db_product TO search_api");
           now=10_000;
           // Let any first-flight result finish before advancing the probe clock again.
-          await waitForReadiness("ready");
-          await root.query("ALTER ROLE search_api BYPASSRLS");
-          try {assert.equal((await details()).json().status,"search_unavailable");}
+           await waitForReadiness("ready");
+           assert.equal((await categories()).json().items[0].id,"TV0000");
+           await root.query("ALTER ROLE search_api BYPASSRLS");
+           try {
+             assert.equal((await details()).json().status,"search_unavailable");
+             assert.equal((await categories()).json().status,"catalog_unavailable");
+           }
           finally {await root.query("ALTER ROLE search_api NOBYPASSRLS");}
           await root.query("REVOKE CONNECT ON DATABASE supabase_db_product FROM search_api");
           await root.query(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity
@@ -436,7 +454,8 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
           await waitForReadiness("not_ready");
           await root.query("GRANT CONNECT ON DATABASE supabase_db_product TO search_api");
           now+=10_000;
-          await waitForReadiness("ready");
+           await waitForReadiness("ready");
+           assert.equal((await categories()).json().items[0].id,"TV0000");
         } finally {
           await root.query("GRANT CONNECT ON DATABASE supabase_db_product TO search_api");
           try{await app?.close();}finally{

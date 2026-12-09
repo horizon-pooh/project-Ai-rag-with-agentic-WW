@@ -16,6 +16,7 @@ import {createSearchTelemetryWriter} from "./repositories/search-telemetry.repos
 import {createConsoleTelemetryReader} from "./repositories/console-telemetry.repository.js";
 import {createTelemetryStream} from "./runtime/telemetry-stream.js";
 import {databaseErrorCode} from "./database/postgres.js";
+import type {ConsoleCatalogReader} from "./repositories/console-catalog.repository.js";
 
 export interface AppOptions extends SearchRuntimeOptions {
   logger?:boolean;
@@ -24,6 +25,7 @@ export interface AppOptions extends SearchRuntimeOptions {
   modelProbe?:DependencyProbe;
   readinessNow?:()=>number;
   telemetryWriter?:SearchTelemetryWriter;
+  consoleCatalog?:ConsoleCatalogReader;
 }
 export function buildApp(options:AppOptions={}) {
  const deadlineMs=options.searchDeadlineMs??DEFAULT_SEARCH_DEADLINE_MS;
@@ -63,6 +65,7 @@ export function buildApp(options:AppOptions={}) {
  if(runtime.api && runtime.service)
   app.register(toolApiPlugin,{prefix:"/api",config:runtime.api,service:runtime.service,deadlineMs,telemetry});
  if(consoleAuth)app.register(consoleAuthPlugin,{prefix:"/admin/api/v1",...consoleAuth,telemetryReader,telemetryStream,
+   catalogInspection:{reader:options.consoleCatalog??runtime.catalogReader,deadlineMs},
    playground:{service:runtime.service,deadlineMs,telemetry},
   readiness:()=>({catalog:catalog(),console:consoleDatabase(),embedding:embedding()})});
  app.get("/health",async()=>({status:"ok",service:"search-system"}));
