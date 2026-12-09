@@ -8,11 +8,13 @@ import {join,resolve} from "node:path";
 import {test} from "node:test";
 import {promisify} from "node:util";
 import {Client} from "pg";
-import {readConsoleDatabaseConfig,readConsoleMigrationConfig} from "../src/config/console-database.config.js";
+import {readConsoleDatabaseConfig,readConsoleMigrationConfig,readConsoleWorkerDatabaseConfig} from "../src/config/console-database.config.js";
 import {checkConsoleIdentity,createConsoleDatabase} from "../src/database/console-postgres.js";
 import {migrateConsoleUp,planConsoleMigrations} from "../src/database/migrations.js";
 import {buildApp} from "../src/app.js";
-import {sessionHash} from "../src/services/console-credentials.js";
+import {csrfToken,sessionHash} from "../src/services/console-credentials.js";
+import {createWorkerJobs} from "../src/repositories/console-jobs.repository.js";
+import {runConsoleWorker,verifyJob} from "../src/runtime/console-job-worker.js";
 import {createSearchDatabase} from "../src/database/postgres.js";
 import {createPostgresCatalogRepository} from "../src/repositories/postgres-catalog.repository.js";
 import {setTimeout as delay} from "node:timers/promises";
@@ -25,7 +27,7 @@ const exec=promisify(execFile);
 const native=process.env.CONSOLE_DB_TEST_NATIVE==="1";
 const directory=resolve("migrations-console");
 const invalid={code:"CONSOLE_DB_IDENTITY_INVALID"};
-const migrationNames=["0001_console_schema","0002_admin_auth","0003_search_telemetry","0004_playground_history_source","0005_search_execution_trace"];
+const migrationNames=["0001_console_schema","0002_admin_auth","0003_search_telemetry","0004_playground_history_source","0005_search_execution_trace","0006_durable_jobs"];
 
 async function freePort() {
   const server=createServer();
@@ -39,7 +41,7 @@ async function freePort() {
 test("native PostgreSQL: Console and catalog identities, migrations and ledgers stay separate",{skip:!native,timeout:45_000},async t=>{
   const temp=await mkdtemp(join(tmpdir(),"console-db-")),data=join(temp,"data");
   const password=()=>randomBytes(16).toString("hex");
-  const adminPass=password(),migratorPass=password(),apiPass=password(),catalogPass=password();
+  const adminPass=password(),migratorPass=password(),apiPass=password(),catalogPass=password(),workerPass=password();
   const clients:Client[]=[];
   let started=false;
   try {
@@ -57,12 +59,13 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
     const root=await admin("postgres");
     await root.query(`CREATE ROLE search_console_migrator LOGIN PASSWORD '${migratorPass}';
       CREATE ROLE search_console_api LOGIN PASSWORD '${apiPass}';
+      CREATE ROLE search_console_worker LOGIN PASSWORD '${workerPass}';
       CREATE ROLE search_api LOGIN PASSWORD '${catalogPass}'`);
     await root.query("CREATE DATABASE search_console OWNER search_console_migrator");
     await root.query("CREATE DATABASE supabase_db_product");
     await root.query(`REVOKE ALL ON DATABASE search_console FROM PUBLIC;
       REVOKE ALL ON DATABASE supabase_db_product FROM PUBLIC;
-      GRANT CONNECT ON DATABASE search_console TO search_console_api;
+      GRANT CONNECT ON DATABASE search_console TO search_console_api,search_console_worker;
       GRANT CONNECT ON DATABASE supabase_db_product TO search_api`);
     const catalog=await admin("supabase_db_product"),consoleAdmin=await admin("search_console");
     await catalog.query(`CREATE SCHEMA search_migrations;
@@ -111,7 +114,7 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
         const {rows:[ledger]}=await migrator.query(`SELECT
           (SELECT count(*)::int FROM console_migrations.checksums) AS checksums,
           (SELECT count(*)::int FROM console_migrations.pgmigrations) AS history`);
-        assert.deepEqual(ledger,{checksums:5,history:5});
+        assert.deepEqual(ledger,{checksums:6,history:6});
       });
       await t.test("runtime passes identity but cannot migrate, create objects or read the ledger",async()=>{
         assert.deepEqual(await runtime.check(),{database:"search_console",role:"search_console_api",readOnly:false});
@@ -363,6 +366,142 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
           }
         }
       });
+      await t.test("durable jobs deduplicate, fence scope and recover checkpoint/attempts across workers",async()=>{
+        const workerConfig=readConsoleWorkerDatabaseConfig({
+          CONSOLE_WORKER_DATABASE_URL:`postgresql://search_console_worker@127.0.0.1:${port}/search_console`,
+          CONSOLE_WORKER_DATABASE_PASSWORD:workerPass,
+        });
+        const firstWorker=createConsoleDatabase(workerConfig,undefined,"worker");
+        const secondWorker=createConsoleDatabase(workerConfig,undefined,"worker");
+        const first=createWorkerJobs(firstWorker),second=createWorkerJobs(secondWorker);
+        const cookieToken=password()+password().slice(0,11),cookie=`search_console_dev=${cookieToken}`;
+        const origin="http://127.0.0.1:3000";
+        const settings={CONSOLE_DATABASE_ENABLED:"true",CONSOLE_ORIGIN:origin,NODE_ENV:"development",HOST:"127.0.0.1",
+          CONSOLE_DATABASE_URL:`postgresql://search_console_api@127.0.0.1:${port}/search_console`,CONSOLE_DATABASE_PASSWORD:apiPass};
+        const previous=Object.fromEntries(Object.keys(settings).map(key=>[key,process.env[key]]));
+        Object.assign(process.env,settings);
+        const app=buildApp({api:null,database:null,logger:false});
+        const headers={origin,cookie,"x-csrf-token":csrfToken(cookieToken)};
+        const url="/admin/api/v1/jobs";
+        const submit=(key:string,scope:string)=>app.inject({method:"POST",url,headers:{...headers,"idempotency-key":key},
+          payload:{kind:"verification",scope}});
+        const control=(id:string,action:string,attempt:number)=>app.inject({method:"POST",url:`${url}/${id}/${action}`,headers,payload:{attempt}});
+        const details=(id:string,query="")=>app.inject({url:`${url}/${id}${query}`,headers:{cookie}});
+        const stop=new AbortController();
+        let loop:Promise<void>|undefined;
+        try {
+          await consoleAdmin.query(`INSERT INTO search_console.admin_sessions(token_hash,user_id)
+            SELECT $1,id FROM search_console.admin_users WHERE username='fixture-admin'`,[sessionHash(cookieToken)]);
+          assert.equal((await app.inject({url,headers:{authorization:"Bearer "+"s".repeat(43)}})).statusCode,401);
+          for(const rejected of [{...headers,origin:"https://elsewhere.test"},{...headers,"x-csrf-token":"wrong"}]){
+            const reply=await app.inject({method:"POST",url,headers:{...rejected,"content-type":"application/json"},payload:"{broken"});
+            assert.equal(reply.statusCode,403,reply.body);
+          }
+          assert.equal((await firstWorker.check()).role,"search_console_worker");
+          const connection=await firstWorker.connect();
+          try {
+            await assert.rejects(connection.query("SELECT token_hash FROM search_console.admin_sessions"),{code:"42501"});
+            await assert.rejects(connection.query("SELECT * FROM console_migrations.checksums"),{code:"42501"});
+          } finally {connection.release();}
+          const parallel=await Promise.all([submit("same-key","products"),submit("same-key","products")]);
+          assert.deepEqual(parallel.map(r=>r.statusCode).sort(),[200,201],parallel.map(r=>r.body).join("\n"));
+          const id=parallel[0]!.json().job.id;
+          assert.equal(parallel[1]!.json().job.id,id);
+          assert.equal((await submit("same-key","categories")).statusCode,409);
+          const sameScope=(await submit("blocked-scope","products")).json().job.id;
+          const otherScope=(await submit("other-scope","categories")).json().job.id;
+          const claims=await Promise.all([first.claim(["verification"]),second.claim(["verification"])]);
+          assert.deepEqual(new Set(claims.map(claim=>claim?.id)),new Set([id,otherScope]));
+          const original=claims.find(claim=>claim?.id===id)!;
+          const other=claims.find(claim=>claim?.id===otherScope)!;
+          assert.equal(await first.save(original,{step:"started"}),true);
+          assert.equal(await second.claim(["verification"]),null);
+          assert.equal((await control(sameScope,"cancel",0)).json().job.state,"cancel_requested");
+          assert.equal((await details(sameScope)).json().job.state,"cancel_requested");
+
+          // Simulate a dead process without waiting on wall-clock lease expiry.
+          await consoleAdmin.query("UPDATE search_console.jobs SET lease_until=now()-interval '1s' WHERE id=$1",[id]);
+          await firstWorker.close();
+          assert.equal(await second.claim(["verification"]),null);
+          assert.equal((await details(sameScope)).json().job.state,"cancelled");
+          assert.equal(await second.save(original,{step:"stale"}),false);
+          assert.equal(await second.finish(original,"completed"),false);
+          const interrupted=(await details(id)).json();
+          assert.equal(interrupted.job.state,"interrupted");
+          assert.deepEqual(interrupted.job.checkpoint,{step:"started"});
+          assert.equal(interrupted.attempts[0].error_code,"lease_expired");
+          assert.equal((await control(id,"retry",1)).statusCode,409);
+          assert.equal((await control(id,"resume",1)).json().job.state,"queued");
+          const resumed=await second.claim(["verification"]);
+          assert.equal(resumed?.id,id);
+          assert.equal(resumed?.attempt,2);
+          assert.equal((await control(id,"cancel",1)).statusCode,409);
+          assert.equal(await second.finish(resumed!,"failed","handler_failed"),true);
+          assert.equal((await control(id,"resume",2)).statusCode,409);
+          assert.equal((await control(id,"retry",2)).json().job.state,"queued");
+          assert.equal(await second.finish(other,"completed"),true);
+
+          const failures:unknown[]=[];
+          loop=runConsoleWorker(second,new Map([["verification",verifyJob]]),stop.signal,error=>failures.push(error),{pollMs:10});
+          const deadline=performance.now()+2500;
+          let complete=(await details(id)).json();
+          while(complete.job?.state!=="completed" && performance.now()<deadline){
+            await delay(10);complete=(await details(id)).json();
+          }
+          assert.equal(complete.job?.state,"completed",JSON.stringify(complete));
+          assert.deepEqual(complete.job.checkpoint,{step:"verified"});
+          assert.deepEqual(complete.attempts.map((attempt:{state:string})=>attempt.state),["completed","failed","interrupted"]);
+          assert.ok(complete.events.some((event:{kind:string})=>event.kind==="resumed"));
+          assert.ok(complete.events.some((event:{kind:string})=>event.kind==="retried"));
+          assert.equal(complete.job.lease_token,undefined);
+          assert.equal(failures.length,0);
+          const timeline=(await details(id,"?limit=1")).json();
+          assert.equal(timeline.events.length,1);
+          assert.equal((await details(id,`?before=${timeline.next_event_before}`)).json().events[0].kind,"checkpoint");
+          assert.ok((await app.inject({url:`${url}?limit=1`,headers:{cookie}})).json().next_after);
+
+          stop.abort();
+          await loop;
+          const cancelId=(await submit("running-cancel","products")).json().job.id;
+          const stopCancel=new AbortController();
+          let release!:()=>void;
+          const allowExit=new Promise<void>(resolve=>{release=resolve;});
+          const cancelLoop=runConsoleWorker(second,new Map([["verification",async ({signal,save})=>{
+            await save({step:"started"});
+            await delay(10_000,undefined,{signal}).catch(error=>{if(!signal.aborted)throw error;});
+            await allowExit;
+          }]]),stopCancel.signal,error=>failures.push(error),{pollMs:10,heartbeatMs:20});
+          async function waitJob(state:string,step?:string) {
+            const deadline=performance.now()+2500;
+            let result;
+            do {
+              result=(await details(cancelId)).json();
+              if(result.job?.state===state && (step===undefined || result.job.checkpoint?.step===step))return result;
+              await delay(10);
+            } while(performance.now()<deadline);
+            assert.fail(`Job did not enter ${state}: ${JSON.stringify(result)}`);
+          }
+          try {
+            await waitJob("running","started");
+            assert.equal((await control(cancelId,"cancel",1)).json().job.state,"cancel_requested");
+            assert.equal((await details(cancelId)).json().job.state,"cancel_requested");
+            release();
+            const cancelled=await waitJob("cancelled");
+            assert.equal(cancelled.attempts[0].state,"cancelled");
+            assert.deepEqual(cancelled.job.checkpoint,{step:"started"});
+            assert.equal(failures.length,0);
+          } finally {release();stopCancel.abort();await cancelLoop;}
+        } finally {
+          stop.abort();
+          try {await loop;}
+          finally {
+            await Promise.all([app.close(),firstWorker.close(),secondWorker.close()]);
+            for(const [key,value] of Object.entries(previous)){
+              if(value===undefined)delete process.env[key];else process.env[key]=value;
+            }
+          }
+        }
+      });
       await t.test("Console can start before its DB accepts connections and resume session checks without restart",async()=>{
         const settings={CONSOLE_DATABASE_ENABLED:"true",CONSOLE_ORIGIN:"http://127.0.0.1:3000",NODE_ENV:"development",HOST:"127.0.0.1",
           CONSOLE_DATABASE_URL:`postgresql://search_console_api@127.0.0.1:${port}/search_console`,CONSOLE_DATABASE_PASSWORD:apiPass};
@@ -468,7 +607,8 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
       await t.test("the two PostgreSQL databases remain isolated and catalog data is unchanged",async()=>{
         for(const bad of [
           {user:"search_console_api",password:apiPass,database:"supabase_db_product"},
-          {user:"search_console_migrator",password:migratorPass,database:"supabase_db_product"},
+           {user:"search_console_migrator",password:migratorPass,database:"supabase_db_product"},
+           {user:"search_console_worker",password:workerPass,database:"supabase_db_product"},
           {user:"search_api",password:catalogPass,database:"search_console"},
         ]){
           const client=new Client({...tcp,...bad});

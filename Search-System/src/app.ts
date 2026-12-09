@@ -17,6 +17,7 @@ import {createConsoleTelemetryReader} from "./repositories/console-telemetry.rep
 import {createTelemetryStream} from "./runtime/telemetry-stream.js";
 import {databaseErrorCode} from "./database/postgres.js";
 import type {ConsoleCatalogReader} from "./repositories/console-catalog.repository.js";
+import {createConsoleJobs} from "./repositories/console-jobs.repository.js";
 
 export interface AppOptions extends SearchRuntimeOptions {
   logger?:boolean;
@@ -64,7 +65,8 @@ export function buildApp(options:AppOptions={}) {
  app.setNotFoundHandler(routeNotFound);
  if(runtime.api && runtime.service)
   app.register(toolApiPlugin,{prefix:"/api",config:runtime.api,service:runtime.service,deadlineMs,telemetry});
- if(consoleAuth)app.register(consoleAuthPlugin,{prefix:"/admin/api/v1",...consoleAuth,telemetryReader,telemetryStream,
+  if(consoleAuth)app.register(consoleAuthPlugin,{prefix:"/admin/api/v1",...consoleAuth,telemetryReader,telemetryStream,
+    jobs:consoleDb?createConsoleJobs(consoleDb):undefined,
    catalogInspection:{reader:options.consoleCatalog??runtime.catalogReader,deadlineMs},
    playground:{service:runtime.service,deadlineMs,telemetry},
   readiness:()=>({catalog:catalog(),console:consoleDatabase(),embedding:embedding()})});

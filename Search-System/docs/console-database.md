@@ -6,25 +6,28 @@
 |---|---|---|
 | Console migration | `search_console_migrator` | เจ้าของฐาน `search_console`, schema และ migration ledger ไม่ใช่ superuser |
 | Console runtime | `search_console_api` | `CONNECT` ฐาน Console และ `USAGE` schema `search_console`; migration ของแต่ละฟีเจอร์ grant สิทธิ์บน object เท่าที่จำเป็น |
+| Console worker | `search_console_worker` | `CONNECT` ฐาน Console และสิทธิ์เฉพาะตารางงานตาม migration `0006`; ไม่มีสิทธิ์ดู session, รหัสผ่าน หรือ ledger |
 | Product catalog | `search_api` และบัญชีเดิม | ใช้ฐานและ ledger เดิม ไม่แชร์ credentials หรือ role กับ Console |
 
 ## เตรียมฐานใหม่
 
-ตัวอย่างนี้สำหรับ **สร้างฐาน Console ใหม่** ด้วยบัญชีดูแล PostgreSQL หลังได้รับอนุญาต รันผ่าน `psql` และตั้งรหัสผ่านของสองบัญชีแยกกันเมื่อระบบถาม อย่าใส่รหัสในคำสั่งหรือ Git:
+ตัวอย่างนี้สำหรับ **สร้างฐาน Console ใหม่** ด้วยบัญชีดูแล PostgreSQL หลังได้รับอนุญาต รันผ่าน `psql` และตั้งรหัสผ่านของแต่ละบัญชีแยกกันเมื่อระบบถาม อย่าใส่รหัสในคำสั่งหรือ Git:
 
 ```sql
 CREATE ROLE search_console_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 CREATE ROLE search_console_api LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+CREATE ROLE search_console_worker LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 \password search_console_migrator
 \password search_console_api
+\password search_console_worker
 CREATE DATABASE search_console OWNER search_console_migrator;
 REVOKE ALL ON DATABASE search_console FROM PUBLIC;
-GRANT CONNECT ON DATABASE search_console TO search_console_api;
+GRANT CONNECT ON DATABASE search_console TO search_console_api, search_console_worker;
 \connect search_console
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 ```
 
-ห้ามเพิ่มสมาชิก role ให้สองบัญชีนี้ และห้าม grant สิทธิ์ดูหรือแก้ Console ledger ให้ runtime แยกการเชื่อมต่อด้วย ACL ตามนโยบายของผู้ดูแลด้วย: หาก catalog บน cluster เดียวกันยังให้ `CONNECT` แก่ `PUBLIC` ให้ผู้ดูแลตรวจและวางแผนจำกัดการเชื่อมต่อข้ามฐานโดยรักษาสิทธิ์ผู้ใช้งานเดิม **migration นี้ไม่เปลี่ยน ACL, schema หรือข้อมูลฝั่ง catalog**
+ห้ามเพิ่มสมาชิก role ให้บัญชีเหล่านี้ และห้าม grant สิทธิ์ดูหรือแก้ Console ledger ให้ runtime/worker ถ้ามีฐาน Console อยู่แล้ว ให้เพิ่มเฉพาะ role `search_console_worker`, ตั้งรหัส และ grant `CONNECT` ก่อน apply `0006` แยกการเชื่อมต่อด้วย ACL ตามนโยบายของผู้ดูแลด้วย: หาก catalog บน cluster เดียวกันยังให้ `CONNECT` แก่ `PUBLIC` ให้ผู้ดูแลตรวจและวางแผนจำกัดการเชื่อมต่อข้ามฐานโดยรักษาสิทธิ์ผู้ใช้งานเดิม **migration นี้ไม่เปลี่ยน ACL, schema หรือข้อมูลฝั่ง catalog**
 
 ## ตั้งค่าและรัน migration
 

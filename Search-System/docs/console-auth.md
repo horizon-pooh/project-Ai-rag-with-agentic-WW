@@ -35,6 +35,7 @@ HTTPS เป็นข้อกำหนดสำหรับ production; HTTP �
 | `GET /admin/api/v1/playground/reference` | cookie ที่ยังใช้งานได้ | `200` + OpenAPI 3.1 |
 | `POST /admin/api/v1/playground/search` | cookie ที่ยังใช้งานได้, `Origin` ตรง และ `X-CSRF-Token` | ดู [Console Search Playground API](console-playground.md) |
 | `GET /admin/api/v1/catalog/*` | cookie ที่ยังใช้งานได้ | ดู [Console Catalog API](console-catalog.md) |
+| `/admin/api/v1/jobs/*` | cookie ที่ยังใช้งานได้; POST ต้องตรวจ `Origin` และ `X-CSRF-Token` | ดู [Console Jobs API](console-jobs.md) |
 
 Login คืน `admin`, `expires_at` และ `csrf_token` เหมือน session ทุกผลลัพธ์มี `version`, `request_id`, `status` และไม่ให้ cache เก็บ response ตัวอย่างสถานะ `401 invalid_credentials` ไม่บอกว่าชื่อผู้ใช้มีจริงหรือไม่, `401 unauthorized` คือ session ใช้ไม่ได้, `403 forbidden` คือ origin หรือ CSRF ไม่ผ่าน และ `429 rate_limited` มี `Retry-After`
 

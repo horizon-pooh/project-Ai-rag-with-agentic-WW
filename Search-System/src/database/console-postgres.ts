@@ -1,5 +1,5 @@
 import {Pool,type ClientBase,type PoolClient,type PoolConfig} from "pg";
-import {CONSOLE_API_ROLE,CONSOLE_DATABASE,CONSOLE_MIGRATOR_ROLE} from "../config/console-database.config.js";
+import {CONSOLE_API_ROLE,CONSOLE_DATABASE,CONSOLE_MIGRATOR_ROLE,CONSOLE_WORKER_ROLE} from "../config/console-database.config.js";
 import {databaseErrorCode} from "./postgres.js";
 
 class ConsoleIdentityError extends Error {
@@ -7,14 +7,14 @@ class ConsoleIdentityError extends Error {
   constructor() { super("Console database identity or permissions do not match this operation"); }
 }
 
-type Mode="runtime"|"migrator";
+type Mode="runtime"|"migrator"|"worker";
 type QueryClient=Pick<ClientBase,"query">;
 
 /** Verify the live session, not just the URL. No elevated or shared account is accepted. */
 export async function checkConsoleIdentity(client:QueryClient,mode:Mode) {
   const {rows:[identity]}=await client.query<{
     database:string; role:string; session_role:string; database_owner:string; restricted:boolean;
-    catalog_role:boolean; read_only:boolean; runtime_scope:boolean;
+    catalog_role:boolean; read_only:boolean; runtime_scope:boolean; worker_scope:boolean;
   }>(`
     SELECT d.datname AS database,r.rolname AS role,session_user AS session_role,pg_get_userbyid(d.datdba) AS database_owner,
       NOT (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication)
@@ -29,26 +29,30 @@ export async function checkConsoleIdentity(client:QueryClient,mode:Mode) {
         AND (SELECT count(*) FROM pg_class t WHERE t.relnamespace=l.oid AND t.relkind='r'
           AND t.relname IN ('checksums','pgmigrations') AND t.relowner=d.datdba
           AND NOT has_table_privilege(r.oid,t.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES'))=2
-      AS runtime_scope
+       AS runtime_scope,
+       (SELECT count(*) FROM pg_class t WHERE t.relnamespace=n.oid AND t.relname IN ('admin_users','admin_sessions','admin_auth_audit')
+         AND NOT has_any_column_privilege(r.oid,t.oid,'SELECT,INSERT,UPDATE,REFERENCES')
+         AND NOT has_table_privilege(r.oid,t.oid,'DELETE,TRUNCATE,TRIGGER'))=3 AS worker_scope
     FROM pg_database d JOIN pg_roles r ON r.rolname=current_user
     LEFT JOIN pg_namespace p ON p.nspname='public'
     LEFT JOIN pg_namespace n ON n.nspname='search_console'
     LEFT JOIN pg_namespace l ON l.nspname='console_migrations'
     WHERE d.datname=current_database()
   `);
-  const role=mode==="runtime"?CONSOLE_API_ROLE:CONSOLE_MIGRATOR_ROLE;
+   const role=mode==="runtime"?CONSOLE_API_ROLE:mode==="worker"?CONSOLE_WORKER_ROLE:CONSOLE_MIGRATOR_ROLE;
   if(!identity || identity.database!==CONSOLE_DATABASE || identity.role!==role || identity.session_role!==role ||
      identity.database_owner!==CONSOLE_MIGRATOR_ROLE || !identity.restricted || identity.catalog_role ||
-     (mode==="runtime" && (!identity.runtime_scope || identity.read_only)))throw new ConsoleIdentityError();
+      (mode!=="migrator" && (!identity.runtime_scope || identity.read_only)) ||
+      (mode==="worker" && !identity.worker_scope))throw new ConsoleIdentityError();
   return {database:CONSOLE_DATABASE,role,readOnly:identity.read_only};
 }
 
 /** Separate from the catalog pool, and not registered in the Public Search app. */
-export function createConsoleDatabase(config:PoolConfig,onIdleError:(code:string)=>void=()=>{}) {
+export function createConsoleDatabase(config:PoolConfig,onIdleError:(code:string)=>void=()=>{},mode:"runtime"|"worker"="runtime") {
   const pool=new Pool(config);
   pool.on("error",error=>onIdleError(databaseErrorCode(error)));
   let closing:Promise<void>|undefined;
-  const verify=(client:PoolClient)=>checkConsoleIdentity(client,"runtime");
+  const verify=(client:PoolClient)=>checkConsoleIdentity(client,mode);
   return {
     pool,
     async connect() {

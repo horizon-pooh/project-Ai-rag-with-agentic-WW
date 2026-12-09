@@ -3,6 +3,7 @@ import type {ClientConfig,PoolConfig} from "pg";
 export const CONSOLE_DATABASE="search_console";
 export const CONSOLE_API_ROLE="search_console_api";
 export const CONSOLE_MIGRATOR_ROLE="search_console_migrator";
+export const CONSOLE_WORKER_ROLE="search_console_worker";
 
 function connection(raw:string|undefined,password:string|undefined,user:string,applicationName:string):ClientConfig {
   let url:URL;
@@ -30,4 +31,10 @@ export function readConsoleDatabaseConfig(values:NodeJS.ProcessEnv):PoolConfig|n
 export function readConsoleMigrationConfig(values:NodeJS.ProcessEnv):ClientConfig {
   return {...connection(values.CONSOLE_MIGRATION_DATABASE_URL,values.CONSOLE_MIGRATION_DATABASE_PASSWORD,
     CONSOLE_MIGRATOR_ROLE,"search-console-migration"),statement_timeout:30_000,lock_timeout:5000};
+}
+
+export function readConsoleWorkerDatabaseConfig(values:NodeJS.ProcessEnv):PoolConfig {
+  return {...connection(values.CONSOLE_WORKER_DATABASE_URL,values.CONSOLE_WORKER_DATABASE_PASSWORD,
+    CONSOLE_WORKER_ROLE,"search-console-worker"),max:2,statement_timeout:5000,query_timeout:7500,
+    idle_in_transaction_session_timeout:5000};
 }

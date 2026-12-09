@@ -17,6 +17,8 @@ import type {ToolApiService} from "../services/tool-api.service.js";
 import {searchTraceResponseSchema} from "../schemas/search-trace.schema.js";
 import {consoleCatalogPlugin} from "./console-catalog.routes.js";
 import type {ConsoleCatalogReader} from "../repositories/console-catalog.repository.js";
+import {consoleJobsPlugin} from "./console-jobs.routes.js";
+import type {ConsoleJobs} from "../repositories/console-jobs.repository.js";
 import {consoleEnvelope as envelope,logDetailSchema,logParamsSchema,logQuerySchema,logsSchema,
   metricQuerySchema,metricsSchema} from "../schemas/console-telemetry.schema.js";
 
@@ -87,10 +89,11 @@ type ConsoleOptions=ConsoleAuthOptions & {
   readiness:()=>ReadinessSnapshot;
   telemetryReader?:ConsoleTelemetryReader;
   telemetryStream?:TelemetryStream;
+  jobs?:ConsoleJobs;
   catalogInspection:{reader?:ConsoleCatalogReader;deadlineMs:number};
   playground:{service:ToolApiService|null;deadlineMs:number;telemetry?:SearchTelemetry};
 };
-export const consoleAuthPlugin:FastifyPluginAsync<ConsoleOptions>=async(app,{config,store,readiness,telemetryReader,telemetryStream,playground,catalogInspection})=>{
+export const consoleAuthPlugin:FastifyPluginAsync<ConsoleOptions>=async(app,{config,store,readiness,telemetryReader,telemetryStream,playground,catalogInspection,jobs})=>{
   const cookieName=config.secureCookies?"__Host-search_console":"search_console_dev",claimLogin=loginThrottle();
   const transport=telemetryStream && createConsoleStreamTransport(app,telemetryStream);
   const cookie=(value:string,maxAge:number)=>
@@ -115,6 +118,7 @@ export const consoleAuthPlugin:FastifyPluginAsync<ConsoleOptions>=async(app,{con
     return errorResponse(request,reply,503,"console_unavailable");
   });
   app.register(consoleCatalogPlugin,{prefix:"/catalog",...catalogInspection,authorize:authenticated});
+  app.register(consoleJobsPlugin,{prefix:"/jobs",jobs,origin:config.origin,authorize:authenticated});
 
   app.post<{Body:{username:string;password:string}}>("/login",{onRequest:sameOrigin,bodyLimit:4096,schema:{
     querystring:emptyQuery,body:objectSchema({username:{type:"string",pattern:ADMIN_USERNAME.source},
