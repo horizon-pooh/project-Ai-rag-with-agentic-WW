@@ -66,3 +66,10 @@ export function createConsolePlaygroundApi(fetcher:typeof fetch=fetch) {
 }
 
 export type PlaygroundResult=Awaited<ReturnType<ReturnType<typeof createConsolePlaygroundApi>["send"]>>;
+
+export interface SubmittedDraft {requestId:string;draft:string}
+
+export function draftFromHistory(requestId:string,last:SubmittedDraft|null) {
+  const restored=last?.requestId===requestId;
+  return {requestId,restored,draft:restored?last.draft:JSON.stringify({version:"1"},null,2)};
+}

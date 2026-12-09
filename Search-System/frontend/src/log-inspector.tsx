@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useRef,useState} from "react";
 import {Link} from "react-router-dom";
 import {Panel} from "./components.tsx";
-import {createConsoleLogsApi,logHref,type LogOutcome,type LogRoute} from "./console-logs-api.ts";
+import {createConsoleLogsApi,logHref,requestHref,type LogOutcome,type LogRoute} from "./console-logs-api.ts";
 import {useSnapshot} from "./console-monitoring-hooks.tsx";
 import type {Locale,MessageKey,Translate} from "./i18n.ts";
 
@@ -45,6 +45,7 @@ export function LogInspector({id,locale,t,recheck,closeHref}:{
     {item===null && <p role="status">{t("logMissing")}</p>}
     {item && <>
       <p className="log-request-id"><span>{t("logRequestId")}: </span><code>{item.requestId}</code></p>
+      <Link className="button" to={requestHref(new URLSearchParams(),item.requestId,null)}>{t("openRequestDetail")}</Link>
       <div className="log-actions log-sections" role="group" aria-label={t("logEventDetails")}>
         {sections.map(key=><button className="button" key={key} type="button"
           aria-pressed={section===key} onClick={()=>setSection(key)}>{t(key)}</button>)}

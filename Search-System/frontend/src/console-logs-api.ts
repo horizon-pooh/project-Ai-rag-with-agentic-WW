@@ -5,7 +5,7 @@ export const logOutcomes=["ok","no_matches","needs_clarification","not_found","i
   "search_unavailable","client_disconnected","other"] as const;
 const uuid=/^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/;
 export const requestIdPattern=uuid.source;
-const validRequestId=(value:unknown):value is string=>typeof value==="string" && uuid.test(value);
+export const validRequestId=(value:unknown):value is string=>typeof value==="string" && uuid.test(value);
 const cursorPattern=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z~[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const httpCode=/^[1-5][0-9]{2}$/;
 
@@ -20,12 +20,14 @@ export function logLocation(params:URLSearchParams) {
   return {filters,selected:validRequestId(selected)?selected.toLowerCase():null,cursor:cursor && cursorPattern.test(cursor)?cursor:null};
 }
 
-export function logHref(params:URLSearchParams,selected:string|null,cursor:string|null) {
+function historyHref(path:"/logs"|"/requests",params:URLSearchParams,selected:string|null,cursor:string|null) {
   const query=new URLSearchParams(params);
   if(selected)query.set("event",selected);
   if(cursor)query.set("cursor",cursor);
-  return query.size?`/logs?${query}`:"/logs";
+  return query.size?`${path}?${query}`:path;
 }
+export const logHref=(params:URLSearchParams,selected:string|null,cursor:string|null)=>historyHref("/logs",params,selected,cursor);
+export const requestHref=(params:URLSearchParams,selected:string|null,cursor:string|null)=>historyHref("/requests",params,selected,cursor);
 
 function requestSummary(value:unknown) {
   if(value===null)return null;
@@ -53,6 +55,7 @@ function logItem(value:unknown) {
     !count(value.http_status) || value.http_status<100 || value.http_status>599 ||
     !count(value.duration_ms) || !oneOf(value.outcome,logOutcomes))throw new Error("Invalid Search event");
   return {requestId:value.request_id,finishedAt:value.finished_at,route:value.route,httpStatus:value.http_status,
+    source:oneOf(value.source,["public","playground"])?value.source:null,
     durationMs:value.duration_ms,outcome:value.outcome,incoming:requestSummary(value.request_summary),
     response:responseSummary(value.response_summary)};
 }

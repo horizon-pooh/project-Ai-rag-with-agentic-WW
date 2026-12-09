@@ -1,5 +1,4 @@
 import {useEffect,useState} from "react";
-import {Search} from "lucide-react";
 import {Link,Navigate,Route,Routes,useLocation} from "react-router-dom";
 import {PageHeader,Panel,ResourceState,useResource} from "./components.tsx";
 import {ConsoleShell} from "./console-shell.tsx";
@@ -11,6 +10,8 @@ import {consoleReturnPath} from "./return-path.ts";
 import {Overview} from "./overview.tsx";
 import {SystemLogs} from "./system-logs.tsx";
 import {Playground} from "./playground.tsx";
+import {Requests} from "./requests.tsx";
+import {draftFromHistory,type SubmittedDraft} from "./console-playground-api.ts";
 
 const localeKey="search-console.locale";
 
@@ -22,23 +23,6 @@ function initialLocale():Locale {
   return "en";
 }
 
-function FilterPreview({value,setValue,t}:{value:string;setValue:(value:string)=>void;t:Translate}){
-  const state=useResource();
-  return <Panel title={t("requestFilter")}>
-    <label htmlFor="requests-filter" className="field-label">{t("filterValue")}</label>
-    <div className="filters">
-      <div className="search-field">
-        <Search size={17} aria-hidden="true"/>
-        <input id="requests-filter" value={value} onChange={e=>setValue(e.currentTarget.value)}
-          maxLength={120} aria-describedby="requests-hint"/>
-      </div>
-      <button type="button" className="button" onClick={()=>setValue("")} disabled={!value}>{t("clearFilter")}</button>
-    </div>
-    <p className="panel-caption" id="requests-hint">{t("filterHint")}</p>
-    <ResourceState state={state} t={t}/>
-  </Panel>;
-}
-
 function PendingPage({t}:{t:Translate}){
   return <Panel title={t("availability")}><ResourceState state={useResource()} t={t}/></Panel>;
 }
@@ -46,7 +30,8 @@ function PendingPage({t}:{t:Translate}){
 export function App(){
   const [locale,setLocale]=useState<Locale>(initialLocale);
   const [draft,setDraft]=useState("");
-  const [requestFilter,setRequestFilter]=useState("");
+  const [lastSubmission,setLastSubmission]=useState<SubmittedDraft|null>(null);
+  const [historyDraft,setHistoryDraft]=useState<{requestId:string;restored:boolean}|null>(null);
   const [draftOwner,setDraftOwner]=useState<string|null>(null);
   const auth=useConsoleSession();
   const {pathname,search,hash,state:routeState}=useLocation();
@@ -58,7 +43,7 @@ export function App(){
   const admin=auth.state.status==="authenticated"?auth.state.session.admin:null;
   useEffect(()=>{
     if(admin && draftOwner!==admin.id){
-      setDraft("");setRequestFilter("");setDraftOwner(admin.id);
+      setDraft("");setLastSubmission(null);setHistoryDraft(null);setDraftOwner(admin.id);
     }
   },[admin,draftOwner]);
   const language={t,locale,setLocale};
@@ -76,15 +61,24 @@ export function App(){
   const ownsDrafts=draftOwner===id;
   const logout=async()=>{
     if(await auth.logout()){
-      setDraft("");setRequestFilter("");setDraftOwner(null);
+      setDraft("");setLastSubmission(null);setHistoryDraft(null);setDraftOwner(null);
     }
   };
+  function openDraft(requestId:string) {
+    if(!ownsDrafts)return false;
+    const next=draftFromHistory(requestId,lastSubmission);
+    if(draft.trim() && draft!==next.draft && !window.confirm(t("confirmReplaceDraft")))return false;
+    setDraft(next.draft);
+    setHistoryDraft({requestId,restored:next.restored});
+    return true;
+  }
   const content=(page:ConsolePage)=>{
     switch(page.id){
       case "overview":return <Overview key={id} t={t} locale={locale} recheck={auth.recheck}/>;
-      case "playground":return <Playground key={id} t={t} draft={ownsDrafts?draft:""} setDraft={setDraft}
+      case "playground":return <Playground key={id} t={t} draft={ownsDrafts?draft:""}
+        setDraft={value=>{setDraft(value);setHistoryDraft(null);}} remember={setLastSubmission} history={ownsDrafts?historyDraft:null}
         csrf={csrf_token} recheck={auth.recheck} authBusy={auth.busy || !ownsDrafts}/>;
-      case "requests":return <FilterPreview t={t} value={ownsDrafts?requestFilter:""} setValue={setRequestFilter}/>;
+      case "requests":return <Requests key={id} t={t} locale={locale} recheck={auth.recheck} openDraft={openDraft}/>;
       case "logs":return <SystemLogs key={id} t={t} locale={locale} recheck={auth.recheck}/>;
       default:return <PendingPage t={t}/>;
     }

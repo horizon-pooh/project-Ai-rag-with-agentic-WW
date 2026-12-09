@@ -179,6 +179,15 @@ svg { flex: none; }
   padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere; color: #e5f0ff;
   background: #0a1120; border: 1px solid var(--border); border-radius: var(--control-radius);
 }
+.trace-table { max-width: 100%; overflow: auto; margin: 12px 0; }
+.trace-table table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.trace-table caption { text-align: start; font-weight: 650; margin-bottom: 6px; }
+.trace-table th, .trace-table td {
+  text-align: start; padding: 7px 9px; border-bottom: 1px solid var(--border);
+}
+.trace-table th { color: var(--secondary); }
+.trace-table th[scope="row"] { font-weight: 600; }
+.log-meta code { overflow-wrap: anywhere; }
 @media (max-width: 1000px) {
   .log-panels { grid-template-columns: minmax(0,1fr); }
 }

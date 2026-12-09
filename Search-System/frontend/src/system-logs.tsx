@@ -1,7 +1,7 @@
-import {useCallback,useState,type FormEvent} from "react";
+import {useCallback,useState,type FormEvent,type ReactNode} from "react";
 import {Link,useNavigate,useSearchParams} from "react-router-dom";
 import {Panel} from "./components.tsx";
-import {createConsoleLogsApi,logHref,logLocation,logOutcomes,logRoutes,requestIdPattern} from "./console-logs-api.ts";
+import {createConsoleLogsApi,logHref,logLocation,logOutcomes,logRoutes,requestHref,requestIdPattern} from "./console-logs-api.ts";
 import {LiveFeed,useSnapshot} from "./console-monitoring-hooks.tsx";
 import {createConsoleOverviewApi} from "./console-overview-api.ts";
 import {LogInspector,outcomeLabel,routeLabel} from "./log-inspector.tsx";
@@ -9,8 +9,9 @@ import type {Locale,Translate} from "./i18n.ts";
 
 const logs=createConsoleLogsApi(),status=createConsoleOverviewApi().status;
 type ViewProps={t:Translate;locale:Locale;recheck:()=>void};
+type HistoryHref=typeof logHref;
 
-function LogFilters({filters,t,selected}:{filters:string;t:Translate;selected:string|null}){
+function LogFilters({filters,t,selected,href}:{filters:string;t:Translate;selected:string|null;href:HistoryHref}){
   const applied=new URLSearchParams(filters),navigate=useNavigate();
   function apply(event:FormEvent<HTMLFormElement>){
     event.preventDefault();
@@ -18,7 +19,7 @@ function LogFilters({filters,t,selected}:{filters:string;t:Translate;selected:st
     for(const [key,value] of new FormData(event.currentTarget)) {
       if(typeof value==="string" && value.trim())draft.set(key,value.trim());
     }
-    navigate(logHref(logLocation(draft).filters,selected,null));
+    navigate(href(logLocation(draft).filters,selected,null));
   }
   return <form className="log-filters" onSubmit={apply}>
     <label>{t("logRequestId")}
@@ -45,14 +46,14 @@ function LogFilters({filters,t,selected}:{filters:string;t:Translate;selected:st
       <button type="submit" className="button primary">{t("applyLogFilters")}</button>
       <button type="button" className="button" onClick={event=>{
         event.currentTarget.form?.reset();
-        navigate(logHref(new URLSearchParams(),selected,null));
+        navigate(href(new URLSearchParams(),selected,null));
       }}>{t("clearFilter")}</button>
     </div>
   </form>;
 }
 
-function LogList({filters,cursor,selected,paused,setPaused,locale,t,recheck}:ViewProps & {
-  filters:string;cursor:string|null;selected:string|null;paused:boolean;setPaused:(value:boolean)=>void;
+function LogList({filters,cursor,selected,paused,setPaused,locale,t,recheck,href}:ViewProps & {
+  filters:string;cursor:string|null;selected:string|null;paused:boolean;setPaused:(value:boolean)=>void;href:HistoryHref;
 }){
   const load=useCallback((signal:AbortSignal)=>logs.list(signal,filters,cursor),[filters,cursor]);
   const {value,refresh}=useSnapshot(load,undefined,recheck);
@@ -80,10 +81,11 @@ function LogList({filters,cursor,selected,paused,setPaused,locale,t,recheck}:Vie
     {page?.items.length===0 && <p role="status">{t("logEmpty")}</p>}
     {page && page.items.length>0 && <ul className="log-list">
       {page.items.map(item=><li key={item.requestId}>
-        <Link to={logHref(applied,item.requestId,cursor)} className="log-row"
+        <Link to={href(applied,item.requestId,cursor)} className="log-row"
           aria-current={selected===item.requestId?"true":undefined} preventScrollReset>
           <span><strong>{t(outcomeLabel[item.outcome])}</strong><br/><code>{item.requestId}</code></span>
-          <span>{t(routeLabel[item.route])} · HTTP {item.httpStatus}<br/>
+          <span>{t(routeLabel[item.route])} · HTTP {item.httpStatus}
+            {item.source==="playground" && <> · {t("playground")}</>}<br/>
             <time dateTime={item.finishedAt}>{format.format(new Date(item.finishedAt))}</time>
           </span>
           <span>{item.durationMs} {t("milliseconds")}</span>
@@ -91,27 +93,35 @@ function LogList({filters,cursor,selected,paused,setPaused,locale,t,recheck}:Vie
       </li>)}
     </ul>}
     <div className="log-actions log-page-nav">
-      {cursor && <Link className="button" to={logHref(applied,selected,null)}>{t("newestLogPage")}</Link>}
-      {page?.nextCursor && <Link className="button" to={logHref(applied,selected,page.nextCursor)}>{t("olderLogPage")}</Link>}
+      {cursor && <Link className="button" to={href(applied,selected,null)}>{t("newestLogPage")}</Link>}
+      {page?.nextCursor && <Link className="button" to={href(applied,selected,page.nextCursor)}>{t("olderLogPage")}</Link>}
     </div>
   </>;
 }
 
-export function SystemLogs(props:ViewProps){
+export function RequestHistory({mode,detail,...props}:ViewProps & {
+  mode:"logs"|"requests";detail:(id:string,closeHref:string)=>ReactNode;
+}){
   const [params]=useSearchParams(),[paused,setPaused]=useState(false);
   const {filters,selected,cursor}=logLocation(params),signature=filters.toString();
   const {t}=props;
+  const isLogs=mode==="logs",href=isLogs?logHref:requestHref;
   return <div className="system-logs">
-    <Panel title={t("logFilter")}>
-      <LogFilters key={signature} filters={signature} selected={selected} t={t}/>
+    <Panel title={t(isLogs?"logFilter":"requestFilter")}>
+      <LogFilters key={signature} filters={signature} selected={selected} t={t} href={href}/>
     </Panel>
     <div className="log-panels">
-      <Panel title={t("logEvents")}>
+      <Panel title={t(isLogs?"logEvents":"recordedHistory")}>
         <LogList key={`${signature}|${cursor??""}`} filters={signature} cursor={cursor} selected={selected}
-          paused={paused} setPaused={setPaused} {...props}/>
+          paused={paused} setPaused={setPaused} href={href} {...props}/>
       </Panel>
-      {selected?<LogInspector key={selected} id={selected} closeHref={logHref(filters,null,cursor)} {...props}/>:
-        <Panel title={t("logEventDetails")}><p>{t("selectLogEvent")}</p></Panel>}
+      {selected?detail(selected,href(filters,null,cursor)):
+        <Panel title={t(isLogs?"logEventDetails":"requestDetails")}><p>{t(isLogs?"selectLogEvent":"selectRequest")}</p></Panel>}
     </div>
   </div>;
+}
+
+export function SystemLogs(props:ViewProps){
+  return <RequestHistory {...props} mode="logs" detail={(id,closeHref)=>
+    <LogInspector key={id} id={id} closeHref={closeHref} {...props}/>}/>;
 }

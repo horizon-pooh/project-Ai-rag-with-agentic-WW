@@ -2,9 +2,9 @@ import {useEffect,useRef,useState,type FormEvent,type ReactNode} from "react";
 import {Link} from "react-router-dom";
 import {Panel} from "./components.tsx";
 import {ConsoleAuthError} from "./console-auth-api.ts";
-import {createConsolePlaygroundApi,draftError,type PlaygroundResult} from "./console-playground-api.ts";
+import {createConsolePlaygroundApi,draftError,type PlaygroundResult,type SubmittedDraft} from "./console-playground-api.ts";
 import {useSnapshot} from "./console-monitoring-hooks.tsx";
-import {logHref} from "./console-logs-api.ts";
+import {logHref,requestHref} from "./console-logs-api.ts";
 import type {Translate} from "./i18n.ts";
 
 const api=createConsolePlaygroundApi();
@@ -19,8 +19,9 @@ function JsonDisclosure({label,children}:{label:string;children:ReactNode}){
   </details>;
 }
 
-export function Playground({draft,setDraft,t,csrf,recheck,authBusy}:{
+export function Playground({draft,setDraft,t,csrf,recheck,authBusy,remember,history}:{
   draft:string;setDraft:(text:string)=>void;t:Translate;csrf:string;recheck:()=>void;authBusy:boolean;
+  remember:(value:SubmittedDraft)=>void;history:{requestId:string;restored:boolean}|null;
 }){
   const {value:reference,refresh}=useSnapshot(api.reference,undefined,recheck);
   const spec="data" in reference?reference.data:null;
@@ -45,7 +46,10 @@ export function Playground({draft,setDraft,t,csrf,recheck,authBusy}:{
     setSubmission({draft:submitted,status:"sending"});
     try {
       const result=await api.send(submitted,csrf,controller.signal);
-      if(!controller.signal.aborted)setSubmission({draft:submitted,status:"received",result});
+      if(!controller.signal.aborted){
+        setSubmission({draft:submitted,status:"received",result});
+        if(result.httpStatus!==403)remember({requestId:result.requestId,draft:submitted});
+      }
     } catch(error) {
       if(controller.signal.aborted)return;
       setSubmission({draft:submitted,status:"failed"});
@@ -58,6 +62,9 @@ export function Playground({draft,setDraft,t,csrf,recheck,authBusy}:{
   return <div className="playground">
     <div className="page-grid editor-grid">
       <Panel title={t("requestDraft")}>
+        {history && <p className="panel-caption log-request-id">
+          {t(history.restored?"historyDraftRestored":"historyDraftStarter")} <code>{history.requestId}</code>
+        </p>}
         <form onSubmit={send}>
           {example && <div className="playground-example">
             <label htmlFor="playground-example">{t("playgroundExamples")}</label>
@@ -95,8 +102,10 @@ export function Playground({draft,setDraft,t,csrf,recheck,authBusy}:{
         {submission?.status==="received" && <>
           <p className="log-request-id">{t("logRequestId")}: <code>{submission.result.requestId}</code></p>
           <pre className="log-json">{JSON.stringify(submission.result.body,null,2)}</pre>
-          {submission.result.httpStatus!==403 &&
-            <Link className="button" to={logHref(new URLSearchParams(),submission.result.requestId,null)}>{t("openLogs")}</Link>}
+          {submission.result.httpStatus!==403 && <div className="log-actions">
+            <Link className="button" to={logHref(new URLSearchParams(),submission.result.requestId,null)}>{t("openLogs")}</Link>
+            <Link className="button" to={requestHref(new URLSearchParams(),submission.result.requestId,null)}>{t("openRequestDetail")}</Link>
+          </div>}
         </>}
       </Panel>
     </div>
