@@ -18,6 +18,8 @@ import {createTelemetryStream} from "./runtime/telemetry-stream.js";
 import {databaseErrorCode} from "./database/postgres.js";
 import type {ConsoleCatalogReader} from "./repositories/console-catalog.repository.js";
 import {createConsoleJobs} from "./repositories/console-jobs.repository.js";
+import {createDemoPriceSyncPool} from "./config/price-sync.config.js";
+import {createPriceSyncRepository} from "./repositories/console-price-sync.repository.js";
 
 export interface AppOptions extends SearchRuntimeOptions {
   logger?:boolean;
@@ -40,8 +42,10 @@ export function buildApp(options:AppOptions={}) {
  const consoleDbConfig=options.consoleAuth===undefined?readConsoleDatabaseConfig(process.env):null;
  const consoleConfig=consoleDbConfig?readConsoleAuthConfig(process.env):null;
  const consoleDb=consoleDbConfig?createConsoleDatabase(consoleDbConfig,code=>app.log.error({code},"Idle Console database connection failed")):null;
- const consoleAuth=options.consoleAuth??(consoleDb && consoleConfig?
-   {config:consoleConfig,store:createConsoleAuthStore(consoleDb)}:null);
+  const consoleAuth=options.consoleAuth??(consoleDb && consoleConfig?
+    {config:consoleConfig,store:createConsoleAuthStore(consoleDb)}:null);
+  const priceSyncPool=consoleAuth?
+    createDemoPriceSyncPool(process.env,code=>app.log.error({code},"Idle price sync database connection failed")):null;
  const telemetryStream=consoleAuth && runtime.api && (options.telemetryWriter || consoleDb)?createTelemetryStream():undefined;
  const telemetryReader=consoleDb?createConsoleTelemetryReader(consoleDb):undefined;
  const injectedWriter=options.telemetryWriter;
@@ -59,14 +63,15 @@ export function buildApp(options:AppOptions={}) {
  app.addHook("onClose",async()=>{
   probes.abort();
   try {await telemetry?.close();}
-  finally {try {await runtime.close();} finally {await consoleDb?.close();}}
+   finally {try {await runtime.close();} finally {await Promise.all([consoleDb?.close(),priceSyncPool?.end()]);}}
  });
  app.addHook("onRequest",async(request,reply)=>{reply.header("x-request-id",request.id);});
  app.setNotFoundHandler(routeNotFound);
  if(runtime.api && runtime.service)
   app.register(toolApiPlugin,{prefix:"/api",config:runtime.api,service:runtime.service,deadlineMs,telemetry});
   if(consoleAuth)app.register(consoleAuthPlugin,{prefix:"/admin/api/v1",...consoleAuth,telemetryReader,telemetryStream,
-    jobs:consoleDb?createConsoleJobs(consoleDb):undefined,
+     jobs:consoleDb?createConsoleJobs(consoleDb):undefined,
+     priceSync:priceSyncPool?createPriceSyncRepository(priceSyncPool):undefined,
    catalogInspection:{reader:options.consoleCatalog??runtime.catalogReader,deadlineMs},
    playground:{service:runtime.service,deadlineMs,telemetry},
   readiness:()=>({catalog:catalog(),console:consoleDatabase(),embedding:embedding()})});

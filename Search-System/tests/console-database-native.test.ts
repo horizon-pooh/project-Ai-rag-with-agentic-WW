@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {execFile,execFileSync} from "node:child_process";
 import {randomBytes} from "node:crypto";
-import {copyFile,mkdir,mkdtemp,rm,writeFile,appendFile} from "node:fs/promises";
+import {copyFile,mkdir,mkdtemp,rm,writeFile,appendFile,readFile} from "node:fs/promises";
 import {createServer} from "node:net";
 import {tmpdir} from "node:os";
 import {join,resolve} from "node:path";
@@ -639,6 +639,98 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
         assert.deepEqual((await catalog.query("SELECT id FROM search_migrations.sentinel")).rows,[{id:32}]);
         assert.equal((await catalog.query("SELECT to_regnamespace('console_migrations') AS ledger")).rows[0].ledger,null);
         assert.equal((await consoleAdmin.query("SELECT to_regnamespace('search_migrations') AS ledger")).rows[0].ledger,null);
+      });
+      await t.test("price sync previews without writes and atomically applies only reviewed mock prices",async()=>{
+        const syncPass=password();
+        await root.query(`CREATE ROLE search_price_sync LOGIN PASSWORD '${syncPass}';
+          GRANT CONNECT ON DATABASE supabase_db_product TO search_price_sync`);
+        await catalog.query(`ALTER TABLE public.products ADD PRIMARY KEY(id),
+          ADD COLUMN category_id text, ADD COLUMN price numeric,
+          ADD COLUMN currency text, ADD COLUMN status text, ADD COLUMN is_mock boolean, ADD COLUMN name_th text;
+          ALTER TABLE public.products ENABLE ROW LEVEL SECURITY;
+          CREATE POLICY search_api_prices ON public.products FOR SELECT TO search_api USING(status='published');
+          INSERT INTO public.products VALUES
+            (100000,'PT0101',1890,'THB','published',true,'fixture'),
+            (100001,'PT0101',2490,'THB','published',true,'fixture'),
+            (100002,'PT0101',3290,'THB','published',true,'fixture'),
+            (100003,'PT0101',15,'THB','draft',true,'fixture'),
+            (100004,'PT0101',16,'THB','published',false,'fixture'),
+            (100005,'PT0101',17,'USD','published',true,'fixture')`);
+        await catalog.query(await readFile("docs/price-sync-demo-setup.sql","utf8"));
+        const writer=new Client({...tcp,user:"search_price_sync",password:syncPass,database:"supabase_db_product"});
+        clients.push(writer);await writer.connect();
+        const reader=new Client({...tcp,user:"search_api",password:catalogPass,database:"supabase_db_product"});
+        clients.push(reader);await reader.connect();
+        await assert.rejects(writer.query("UPDATE public.products SET name_th='unauthorized'"),{code:"42501"});
+        await assert.rejects(reader.query("UPDATE public.products SET price=0"),{code:"42501"});
+        assert.equal((await writer.query("UPDATE public.products SET price=0 WHERE id IN (100003,100004,100005)")).rowCount,0);
+
+        const token="a".repeat(43),alternate="b".repeat(43),origin="http://127.0.0.1:3000";
+        const admin={id:randomUUID(),username:"fixture-admin"};
+        const expiresAt=new Date(Date.now()+60_000).toISOString();
+        const settings={NODE_ENV:"development",DATA_SOURCE:"postgres",CONSOLE_PRICE_SYNC_DEMO_ENABLED:"true",
+          SEARCH_DATABASE_URL:`postgresql://search_api@127.0.0.1:${port}/supabase_db_product`,SEARCH_DATABASE_PASSWORD:catalogPass,
+          CONSOLE_PRICE_SYNC_DATABASE_PASSWORD:syncPass};
+        const previous=Object.fromEntries(Object.keys(settings).map(key=>[key,process.env[key]]));
+        Object.assign(process.env,settings);
+        let app:ReturnType<typeof buildApp>|undefined;
+        try {
+          app=buildApp({api:null,logger:false,consoleAuth:{config:{origin,secureCookies:false},store:{
+            async findAdmin(){return null;},async beginSession(){return null;},async endSession(){},async recordFailure(){},
+            async findSession(hash){return [token,alternate].some(value=>sessionHash(value)===hash)?{admin,expiresAt}:null;},
+          }}});
+          const send=(path:string,payload:object,session=token,csrf=csrfToken(session),site=origin)=>app!.inject({
+            method:"POST",url:`/admin/api/v1/sync/prices/${path}`,payload,
+            headers:{origin:site,cookie:`search_console_dev=${session}`,"x-csrf-token":csrf},
+          });
+          const fixture=JSON.parse(await readFile("tests/fixtures/sync-price-demo.json","utf8"));
+          assert.equal((await send("preview",fixture,token,"bad")).statusCode,403);
+          assert.equal((await send("preview",fixture,token,csrfToken(token),"https://wrong.test")).statusCode,403);
+          assert.equal((await send("preview",fixture,"c".repeat(43))).statusCode,401);
+          const testItem=(patch:object)=>({version:1,items:[{...fixture.items[0],...patch}]});
+          for(const patch of [{price:0},{price:"-1.00"},{price:null},{price:false},{category_id:"TV0108"},
+            {article_id:100003},{article_id:100004},{article_id:100005},{article_id:199999},{is_mock:false}]){
+            assert.equal((await send("preview",testItem(patch))).statusCode,400,JSON.stringify(patch));
+          }
+          assert.equal((await send("preview",{version:1,items:[fixture.items[0],fixture.items[0]]})).statusCode,400);
+          const preview=await send("preview",fixture);
+          assert.equal(preview.statusCode,200,preview.body);
+          assert.equal(preview.json().changes[0].previous_price,"1890.00");
+          const prices=async()=>(await catalog.query("SELECT price::text FROM public.products WHERE id>=100000 ORDER BY id")).rows.map(row=>Number(row.price));
+          assert.deepEqual(await prices(),[1890,2490,3290,15,16,17]);
+          assert.equal((await catalog.query("SELECT count(*)::integer AS n FROM catalog_price_sync.applied_previews")).rows[0].n,0);
+          const approval=preview.json().preview_token as string;
+          assert.equal((await send("apply",{preview_token:approval},alternate)).statusCode,409);
+          const tampered=`${approval[0]==="A"?"B":"A"}${approval.slice(1)}`;
+          assert.equal((await send("apply",{preview_token:tampered})).statusCode,409);
+          const parallel=await Promise.all([send("apply",{preview_token:approval}),send("apply",{preview_token:approval})]);
+          assert.deepEqual(parallel.map(r=>r.statusCode),[200,200],parallel.map(r=>r.body).join("\n"));
+          assert.deepEqual(parallel.map(r=>r.json().replayed).sort(),[false,true]);
+          assert.ok(parallel.every(r=>r.json().changed===1));
+          assert.deepEqual(await prices(),[1990,2490,3290,15,16,17]);
+          assert.equal(Number((await reader.query("SELECT price FROM public.products WHERE id=100000")).rows[0].price),1990);
+
+          const next=await send("preview",{version:1,items:[{...fixture.items[0],price:"0.00"},fixture.items[1]]});
+          assert.equal(next.statusCode,200,next.body);
+          // Even a row listed as unchanged must still match the reviewed state.
+          await catalog.query("UPDATE public.products SET price=2500 WHERE id=100001");
+          const stale=await send("apply",{preview_token:next.json().preview_token});
+          assert.equal(stale.statusCode,409,stale.body);
+          assert.deepEqual(await prices(),[1990,2500,3290,15,16,17]);
+          assert.equal((await catalog.query("SELECT count(*)::integer AS n FROM catalog_price_sync.applied_previews")).rows[0].n,1);
+          const fresh=await send("preview",testItem({price:"0.00"}));
+          assert.equal((await send("apply",{preview_token:fresh.json().preview_token})).statusCode,200);
+          assert.deepEqual(await prices(),[0,2500,3290,15,16,17]);
+          const noChange=await send("preview",testItem({price:"0.00"}));
+          assert.equal((await send("apply",{preview_token:noChange.json().preview_token})).json().changed,0);
+        } finally {
+          try {await app?.close();}
+          finally {
+            for(const [key,value] of Object.entries(previous)){
+              if(value===undefined)delete process.env[key];else process.env[key]=value;
+            }
+          }
+        }
       });
     } finally {await runtime.close();}
   } finally {
