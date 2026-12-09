@@ -16,12 +16,15 @@ import {sessionHash} from "../src/services/console-credentials.js";
 import {createSearchDatabase} from "../src/database/postgres.js";
 import {createPostgresCatalogRepository} from "../src/repositories/postgres-catalog.repository.js";
 import {setTimeout as delay} from "node:timers/promises";
+import {randomUUID} from "node:crypto";
+import {createSearchTelemetryWriter} from "../src/repositories/search-telemetry.repository.js";
+import type {SearchTelemetryEvent} from "../src/runtime/search-telemetry.js";
 
 const exec=promisify(execFile);
 const native=process.env.CONSOLE_DB_TEST_NATIVE==="1";
 const directory=resolve("migrations-console");
 const invalid={code:"CONSOLE_DB_IDENTITY_INVALID"};
-const migrationNames=["0001_console_schema","0002_admin_auth"];
+const migrationNames=["0001_console_schema","0002_admin_auth","0003_search_telemetry"];
 
 async function freePort() {
   const server=createServer();
@@ -107,7 +110,7 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
         const {rows:[ledger]}=await migrator.query(`SELECT
           (SELECT count(*)::int FROM console_migrations.checksums) AS checksums,
           (SELECT count(*)::int FROM console_migrations.pgmigrations) AS history`);
-        assert.deepEqual(ledger,{checksums:2,history:2});
+        assert.deepEqual(ledger,{checksums:3,history:3});
       });
       await t.test("runtime passes identity but cannot migrate, create objects or read the ledger",async()=>{
         assert.deepEqual(await runtime.check(),{database:"search_console",role:"search_console_api",readOnly:false});
@@ -142,12 +145,70 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
         const tampered=join(temp,"tampered");
         await mkdir(tampered);
         const file=join(tampered,"0001_console_schema.sql");
-        await copyFile(join(directory,"0001_console_schema.sql"),file);
-        await copyFile(join(directory,"0002_admin_auth.sql"),join(tampered,"0002_admin_auth.sql"));
+        for(const name of migrationNames)await copyFile(join(directory,`${name}.sql`),join(tampered,`${name}.sql`));
         await appendFile(file,"\n-- fixture change\n");
         await assert.rejects(planConsoleMigrations(migrator,tampered),/checksum/);
         await assert.rejects(migrateConsoleUp(migrator,tampered),/checksum/);
         assert.deepEqual(await migrateConsoleUp(migrator,directory),[]);
+      });
+      await t.test("real Console pool stores Search history and metrics, including bounded age and count",async()=>{
+        const settings={CONSOLE_DATABASE_ENABLED:"true",CONSOLE_ORIGIN:"http://127.0.0.1:3000",NODE_ENV:"development",HOST:"127.0.0.1",
+          CONSOLE_DATABASE_URL:`postgresql://search_console_api@127.0.0.1:${port}/search_console`,CONSOLE_DATABASE_PASSWORD:apiPass};
+        const previous=Object.fromEntries(Object.keys(settings).map(key=>[key,process.env[key]]));
+        Object.assign(process.env,settings);
+        const token="a".repeat(43),authorization=`Bearer ${token}`;
+        let app:ReturnType<typeof buildApp>|undefined;
+        const write=createSearchTelemetryWriter(runtime);
+        const now=Date.now();
+        const row=(ms:number):SearchTelemetryEvent=>({
+          request_id:randomUUID(),finished_at:new Date(now+ms).toISOString(),
+          route:"search",http_status:200,duration_ms:22,outcome:"ok",request_summary:null,
+          response_summary:{capture:"redacted",semantic_available:true,returned_count:2},
+        });
+        try {
+          app=buildApp({database:null,api:{token},logger:false,catalog:{
+            async search(){throw new Error("unexpected search");},async findDetails(){return null;},
+          }});
+          const reply=await app.inject({url:"/api/products/100000",headers:{authorization}});
+          assert.equal(reply.statusCode,404);
+          const end=performance.now()+2500;
+          let history;
+          while(performance.now()<end){
+            history=(await consoleAdmin.query("SELECT route,outcome,response_summary FROM search_console.request_history WHERE request_id=$1",
+              [reply.headers["x-request-id"]])).rows[0];
+            if(history)break;
+            await delay(10);
+          }
+          assert.deepEqual(history,{route:"details",outcome:"not_found",response_summary:{capture:"redacted",issue_count:1}});
+
+          const entries=Array.from({length:220},(_,i)=>row(-10_000+i));
+          await write([row(-86_400_001)]);
+          for(let i=0;i<entries.length;i+=16)await write(entries.slice(i,i+16));
+          await write([entries.at(-1)!]); // A duplicate that is still in history does not increment metrics.
+          const counts=(await consoleAdmin.query(`SELECT count(*)::int AS count,
+            min(finished_at) AS earliest FROM search_console.request_history`)).rows[0];
+          assert.equal(counts.count,200);
+          assert.ok(counts.earliest.getTime()>=now-10_000);
+          const metrics=(await consoleAdmin.query(`SELECT sum(request_count)::int AS requests,
+            sum(duration_sum_ms)::int AS duration,sum(semantic_count)::int AS semantic
+            FROM search_console.search_metric_minutes WHERE route='search' AND status_class=2 AND latency_bucket=1`)).rows[0];
+          assert.deepEqual(metrics,{requests:220,duration:4840,semantic:220});
+
+          // Advance age in the fixture, then run the same maintenance path used during idle time.
+          await consoleAdmin.query(`UPDATE search_console.request_history SET finished_at=now()-interval '25 hours';
+            UPDATE search_console.search_metric_minutes SET minute=minute-interval '25 hours'`);
+          await write([]);
+          const remaining=(await consoleAdmin.query(`SELECT
+            (SELECT count(*)::int FROM search_console.request_history) AS history,
+            (SELECT count(*)::int FROM search_console.search_metric_minutes) AS metrics`)).rows[0];
+          assert.deepEqual(remaining,{history:0,metrics:0});
+        }finally{
+          try{await app?.close();}finally{
+            for(const [key,value] of Object.entries(previous)){
+              if(value===undefined)delete process.env[key];else process.env[key]=value;
+            }
+          }
+        }
       });
       await t.test("owner bootstraps once; real Console login, expiry, logout and audit use the separate DB",async()=>{
         const adminPassphrase=password(),username="fixture-admin",origin="http://127.0.0.1:3000";

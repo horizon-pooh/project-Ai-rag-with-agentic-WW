@@ -40,7 +40,7 @@ REVOKE CREATE ON SCHEMA public FROM PUBLIC;
    npm run console:db:migrate:plan
    ```
 
-บนฐานใหม่ `plan` แสดง `0001_console_schema` และ `0002_admin_auth` เป็นรายการค้างโดยไม่สร้าง schema หรือ ledger; หลัง `up` ครั้งแรก `pending` จะว่าง และ `up` รอบต่อไปจะไม่ทำซ้ำ ไม่มีคำสั่ง `down` สำหรับ Console
+บนฐานใหม่ `plan` แสดง migration ทั้งหมดที่ค้างโดยไม่สร้าง schema หรือ ledger; หลัง `up` ครั้งแรก `pending` จะว่าง และ `up` รอบต่อไปจะไม่ทำซ้ำ ไม่มีคำสั่ง `down` สำหรับ Console ส่วนการเก็บประวัติและตัวชี้วัดต้องใช้ `0003_search_telemetry` ตาม [คู่มือ telemetry](search-telemetry.md)
 
 ไฟล์ใน `migrations-console/` ใช้ `console_migrations.checksums` และ `console_migrations.pgmigrations` ไม่แก้ไฟล์ที่ถูกบันทึก checksum แล้ว ให้เพิ่ม migration ใหม่ ล็อก migration ของ Console ใช้ key แยกจาก catalog
 

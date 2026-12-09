@@ -11,6 +11,9 @@ import {checkConsoleAuthDatabase,createConsoleDatabase} from "./database/console
 import {createConsoleAuthStore} from "./repositories/console-auth.repository.js";
 import {consoleAuthPlugin,type ConsoleAuthOptions} from "./http/console-auth.routes.js";
 import {createDependencyProbe,type DependencyProbe} from "./runtime/dependency-readiness.js";
+import {createSearchTelemetry,type SearchTelemetryWriter} from "./runtime/search-telemetry.js";
+import {createSearchTelemetryWriter} from "./repositories/search-telemetry.repository.js";
+import {databaseErrorCode} from "./database/postgres.js";
 
 export interface AppOptions extends SearchRuntimeOptions {
   logger?:boolean;
@@ -18,6 +21,7 @@ export interface AppOptions extends SearchRuntimeOptions {
   consoleAuth?:ConsoleAuthOptions|null;
   modelProbe?:DependencyProbe;
   readinessNow?:()=>number;
+  telemetryWriter?:SearchTelemetryWriter;
 }
 export function buildApp(options:AppOptions={}) {
  const deadlineMs=options.searchDeadlineMs??DEFAULT_SEARCH_DEADLINE_MS;
@@ -33,6 +37,9 @@ export function buildApp(options:AppOptions={}) {
  const consoleDb=consoleDbConfig?createConsoleDatabase(consoleDbConfig,code=>app.log.error({code},"Idle Console database connection failed")):null;
  const consoleAuth=options.consoleAuth??(consoleDb && consoleConfig?
    {config:consoleConfig,store:createConsoleAuthStore(consoleDb)}:null);
+ const writeTelemetry=options.telemetryWriter??(consoleDb?createSearchTelemetryWriter(consoleDb):undefined);
+ const telemetry=runtime.api && writeTelemetry?createSearchTelemetry(writeTelemetry,
+  error=>app.log.warn({code:databaseErrorCode(error)},"Search telemetry batch discarded")):undefined;
  const probes=new AbortController();
  const catalog=createDependencyProbe(runtime.checkCatalog,probes.signal,5_000,options.readinessNow);
  const consoleDatabase=createDependencyProbe(consoleDb?()=>checkConsoleAuthDatabase(consoleDb):undefined,probes.signal,5_000,options.readinessNow);
@@ -40,12 +47,13 @@ export function buildApp(options:AppOptions={}) {
  app.addHook("onReady",()=>runtime.checkInjectedDatabase());
  app.addHook("onClose",async()=>{
   probes.abort();
-  try {await runtime.close();} finally {await consoleDb?.close();}
+  try {await telemetry?.close();}
+  finally {try {await runtime.close();} finally {await consoleDb?.close();}}
  });
  app.addHook("onRequest",async(request,reply)=>{reply.header("x-request-id",request.id);});
  app.setNotFoundHandler(routeNotFound);
  if(runtime.api && runtime.service)
-  app.register(toolApiPlugin,{prefix:"/api",config:runtime.api,service:runtime.service,deadlineMs});
+  app.register(toolApiPlugin,{prefix:"/api",config:runtime.api,service:runtime.service,deadlineMs,telemetry});
  if(consoleAuth)app.register(consoleAuthPlugin,{prefix:"/admin/api/v1",...consoleAuth,
   readiness:()=>({catalog:catalog(),console:consoleDatabase(),embedding:embedding()})});
  app.get("/health",async()=>({status:"ok",service:"search-system"}));

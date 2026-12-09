@@ -11,6 +11,8 @@ import {validateToolSearchResponse} from "../validation/tool-search.validation.j
 import {databaseErrorCode} from "../database/postgres.js";
 import {routeNotFound} from "./not-found.js";
 import {executeSearchRequest} from "./search-execution.js";
+import {registerSearchTelemetry} from "./search-telemetry.hooks.js";
+import type {SearchTelemetry} from "../runtime/search-telemetry.js";
 
 const emptyQuery={type:"object",additionalProperties:false,properties:{}};
 function validationIssues(error:Partial<FastifyError>):ContractIssue[] {
@@ -21,7 +23,9 @@ function validationIssues(error:Partial<FastifyError>):ContractIssue[] {
   return {path:(prefix+(v.instancePath??"")+suffix)||"/",code:v.keyword??"invalid_value",message:"Invalid request value"};
  });
 }
-export const toolApiPlugin:FastifyPluginAsync<{config:ToolApiConfig;service:ToolApiService;deadlineMs:number}>=async(app,{config,service,deadlineMs})=>{
+export const toolApiPlugin:FastifyPluginAsync<{
+ config:ToolApiConfig;service:ToolApiService;deadlineMs:number;telemetry?:SearchTelemetry;
+}>=async(app,{config,service,deadlineMs,telemetry})=>{
  const digest=createHash("sha256").update(config.token).digest();
  app.addHook("onRequest",async(request,reply)=>{
   reply.header("cache-control","no-store");
@@ -32,6 +36,7 @@ export const toolApiPlugin:FastifyPluginAsync<{config:ToolApiConfig;service:Tool
    return reply.code(401).header("www-authenticate","Bearer").send({version:"1",request_id:request.id,status:"unauthorized",
     issues:[{path:"/headers/authorization",code:"unauthorized",message:"A valid caller Bearer token is required"}]});
  });
+ if(telemetry)registerSearchTelemetry(app,telemetry);
  app.setErrorHandler((input,request,reply)=>{
   const error:Partial<FastifyError>=typeof input==="object" && input!==null?input:{};
   let statusCode=503,issues:ContractIssue[]=[{path:"/",code:"search_unavailable",message:"Search is temporarily unavailable"}];
@@ -46,7 +51,7 @@ export const toolApiPlugin:FastifyPluginAsync<{config:ToolApiConfig;service:Tool
  });
  // Let unknown /api paths use this same auth hook before returning the v1 404.
  app.setNotFoundHandler(routeNotFound);
- app.post("/search",{schema:{body:searchRequestSchema,querystring:emptyQuery,
+ app.post("/search",{config:{telemetryRoute:"search"},schema:{body:searchRequestSchema,querystring:emptyQuery,
    response:{200:searchResponseSchema,400:searchResponseSchema,401:httpErrorSchema,409:searchResponseSchema,413:httpErrorSchema,415:httpErrorSchema,503:searchResponseSchema}}},async(request,reply)=>{
   const response=await executeSearchRequest(reply,deadlineMs,async execution=>{
    const response=await service.search(request.body,request.id,execution);
@@ -57,7 +62,7 @@ export const toolApiPlugin:FastifyPluginAsync<{config:ToolApiConfig;service:Tool
   const status=response.status==="invalid_request"?400:response.status==="constraint_conflict"?409:response.status==="search_unavailable"?503:200;
   return reply.code(status).send(response);
  });
- app.get<{Params:{article_id:string}}>("/products/:article_id",{schema:{
+ app.get<{Params:{article_id:string}}>("/products/:article_id",{config:{telemetryRoute:"details"},schema:{
    params:{type:"object",additionalProperties:false,required:["article_id"],properties:{article_id:{type:"string",pattern:"^1[0-9]{5}$"}}},querystring:emptyQuery,
    response:{200:detailsResponseSchema,400:httpErrorSchema,401:httpErrorSchema,404:httpErrorSchema,503:httpErrorSchema}}},async(request,reply)=>{
   const response=await executeSearchRequest(reply,deadlineMs,async execution=>{
