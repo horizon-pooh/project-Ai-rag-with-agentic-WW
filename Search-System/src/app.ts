@@ -23,6 +23,7 @@ import {createPriceSyncRepository} from "./repositories/console-price-sync.repos
 import {createDocumentTransformRepository} from "./repositories/console-document-transform.repository.js";
 import {createConsoleAliasRepository} from "./repositories/console-aliases.repository.js";
 import {createConsoleConfiguration} from "./repositories/console-configuration.repository.js";
+import {manageSearchConfiguration} from "./runtime/console-configuration-runtime.js";
 
 export interface AppOptions extends SearchRuntimeOptions {
   logger?:boolean;
@@ -41,10 +42,17 @@ export function buildApp(options:AppOptions={}) {
    serializers:{req(request){return {method:request.method};}}},
   ajv:{customOptions:TOOL_AJV_OPTIONS},bodyLimit:64*1024,exposeHeadRoutes:false,
   requestIdHeader:false,genReqId:()=>randomUUID(),requestTimeout:20000,connectionTimeout:15000});
- const runtime=createSearchRuntime(options,process.env,code=>app.log.error({code},"Idle database connection failed"));
+  const env={...process.env};
+  const idleError=(code:string)=>app.log.error({code},"Idle database connection failed");
+  const runtime=createSearchRuntime(options,env,idleError);
+  const configured=manageSearchConfiguration(runtime,values=>createSearchRuntime(options,{...env,
+    SEARCH_DATABASE_POOL_MAX:String(values.catalog_pool_max),SEARCH_QUERY_CACHE_TTL_MS:String(values.query_cache_ttl_ms),
+    SEARCH_QUERY_CACHE_MAX_ENTRIES:String(values.query_cache_max_entries),
+  },idleError),error=>app.log.warn({code:databaseErrorCode(error)},"Configuration runtime could not synchronize"));
  const consoleDbConfig=options.consoleAuth===undefined?readConsoleDatabaseConfig(process.env):null;
  const consoleConfig=consoleDbConfig?readConsoleAuthConfig(process.env):null;
- const consoleDb=consoleDbConfig?createConsoleDatabase(consoleDbConfig,code=>app.log.error({code},"Idle Console database connection failed")):null;
+  const consoleDb=consoleDbConfig?createConsoleDatabase(consoleDbConfig,code=>app.log.error({code},"Idle Console database connection failed")):null;
+  const configuration=consoleDb?createConsoleConfiguration(consoleDb,()=>configured.effective().values):undefined;
   const consoleAuth=options.consoleAuth??(consoleDb && consoleConfig?
     {config:consoleConfig,store:createConsoleAuthStore(consoleDb)}:null);
   const priceSyncPool=consoleAuth?
@@ -63,36 +71,39 @@ export function buildApp(options:AppOptions={}) {
  const telemetry=runtime.api && writeTelemetry?createSearchTelemetry(writeTelemetry,
   error=>app.log.warn({code:databaseErrorCode(error)},"Search telemetry batch discarded")):undefined;
  const probes=new AbortController();
- const catalog=createDependencyProbe(runtime.checkCatalog,probes.signal,5_000,options.readinessNow);
+  const catalog=createDependencyProbe(configured.checkCatalog,probes.signal,5_000,options.readinessNow);
  const consoleDatabase=createDependencyProbe(consoleDb?()=>checkConsoleAuthDatabase(consoleDb):undefined,probes.signal,5_000,options.readinessNow);
  const embedding=createDependencyProbe(options.modelProbe??runtime.checkModel,probes.signal,15_000,options.readinessNow);
- app.addHook("onReady",()=>runtime.checkInjectedDatabase());
+  app.addHook("onReady",async()=>{
+    await runtime.checkInjectedDatabase();
+    if(configuration)await configured.start(configuration);
+  });
  app.addHook("onClose",async()=>{
   probes.abort();
   try {await telemetry?.close();}
    finally {
-    try {await runtime.close();}
+     try {await configured.close();}
     finally {await Promise.all([consoleDb?.close(),priceSyncPool?.end(),documentTransformPool?.end(),aliasesPool?.end()]);}
    }
  });
  app.addHook("onRequest",async(request,reply)=>{reply.header("x-request-id",request.id);});
  app.setNotFoundHandler(routeNotFound);
- if(runtime.api && runtime.service)
-  app.register(toolApiPlugin,{prefix:"/api",config:runtime.api,service:runtime.service,deadlineMs,telemetry});
+  if(runtime.api && configured.service)
+   app.register(toolApiPlugin,{prefix:"/api",config:runtime.api,service:configured.service,deadlineMs,telemetry});
   if(consoleAuth)app.register(consoleAuthPlugin,{prefix:"/admin/api/v1",...consoleAuth,telemetryReader,telemetryStream,
      jobs:consoleDb?createConsoleJobs(consoleDb):undefined,
      priceSync:priceSyncPool?createPriceSyncRepository(priceSyncPool):undefined,
      documentTransform:documentTransformPool?createDocumentTransformRepository(documentTransformPool):undefined,
       aliases:aliasesPool?createConsoleAliasRepository(aliasesPool):undefined,
-      configuration:consoleDb?{
-        repository:createConsoleConfiguration(consoleDb,runtime.configuration.values),runtime:runtime.configuration,
+      configuration:configuration?{
+        repository:configuration,runtime:configured.effective,instance:configured.instance,canActivate:runtime.canActivate,
       }:undefined,
-   catalogInspection:{reader:options.consoleCatalog??runtime.catalogReader,deadlineMs},
-   playground:{service:runtime.service,deadlineMs,telemetry},
+    catalogInspection:{reader:options.consoleCatalog??configured.catalogReader,deadlineMs},
+    playground:{service:configured.service,deadlineMs,telemetry},
   readiness:()=>({catalog:catalog(),console:consoleDatabase(),embedding:embedding()})});
  app.get("/health",async()=>({status:"ok",service:"search-system"}));
  app.get("/ready",async(_request,reply)=>{
-  const ready=Boolean(runtime.api && catalog().status==="ready");
+   const ready=Boolean(runtime.api && configured.ready() && catalog().status==="ready");
   return reply.header("cache-control","no-store").code(ready?200:503)
     .send({status:ready?"ready":"not_ready",service:"search-system"});
  });

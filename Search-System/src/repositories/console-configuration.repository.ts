@@ -1,6 +1,7 @@
 import {randomUUID} from "node:crypto";
 import type {Pool,PoolClient} from "pg";
-import {diffConfiguration,validateConfiguration,type ConfigurationIssue,type ConfigurationValues} from "../config/console-configuration.js";
+import {configurationApplyMode,diffConfiguration,validateConfiguration,type ConfigurationApplyMode,
+  type ConfigurationIssue,type ConfigurationValues} from "../config/console-configuration.js";
 
 type Actor={id:string;requestId:string};
 type Validation={ok:boolean;issues:ConfigurationIssue[];version_id:string|null};
@@ -11,9 +12,14 @@ type State={active_version:string;draft_id:string|null;draft_revision:number|nul
 type Draft={id:string;revision:number;settings:ConfigurationValues;restored_from:string|null;validation:Validation|null};
 
 const versionFields="id,number,kind,settings,base_version,restored_from,created_at,request_id";
+const activationFields="id,version_id,mode,request_id,requested_at,api_ack_at,worker_ack_at,completed_at";
+type Activation={id:string;version_id:string;mode:ConfigurationApplyMode;request_id:string;requested_at:Date;
+  api_ack_at:Date|null;worker_ack_at:Date|null;completed_at:Date|null};
+type PendingActivation=Activation & {requesting_api:string;api_instance:string|null};
+const clearDraft="draft_id=NULL,draft_revision=NULL,draft_values=NULL,restored_from=NULL,validation=NULL";
 export class ConfigurationConflict extends Error {}
 
-export function createConsoleConfiguration(database:Pick<Pool,"connect">,effective:ConfigurationValues) {
+export function createConsoleConfiguration(database:Pick<Pool,"connect">,effective:()=>ConfigurationValues) {
   async function transaction<T>(readOnly:boolean,work:(client:PoolClient)=>Promise<T>) {
     const client=await database.connect();
     let reusable=false;
@@ -42,36 +48,76 @@ export function createConsoleConfiguration(database:Pick<Pool,"connect">,effecti
     const {rows:[state]}=await client.query<State>("SELECT * FROM search_console.configuration_state WHERE singleton");
     const active=state?await findVersion(client,state.active_version):null;
     if(state && !active)throw new Error("Missing configuration baseline");
-    const matchesEffective=!active || diffConfiguration(active.settings,effective).length===0;
+    const {rows:[activation]}=await client.query<Activation>(`SELECT ${activationFields}
+      FROM search_console.configuration_activations ORDER BY (completed_at IS NULL) DESC,requested_at DESC,id DESC LIMIT 1`);
+    const matchesEffective=!active || diffConfiguration(active.settings,effective()).length===0;
     const draft:Draft|null=state?.draft_id?{id:state.draft_id,revision:state.draft_revision!,settings:state.draft_values!,
-      restored_from:state.restored_from,validation:matchesEffective || !state.validation?.ok?state.validation:null}:null;
-    return {active,draft,diff:draft && active?diffConfiguration(active.settings,draft.settings):[],
+      restored_from:state.restored_from,validation:matchesEffective || !state.validation?.ok ||
+        (activation && !activation.completed_at)?state.validation:null}:null;
+    return {active,draft,activation:activation??null,diff:draft && active?diffConfiguration(active.settings,draft.settings):[],
       matches_effective:matchesEffective};
   }
 
   async function checkedDraft(client:PoolClient,id:string,revision:number) {
     const current=await workspace(client);
-    if(!current.active || current.draft?.id!==id || current.draft.revision!==revision)throw new ConfigurationConflict();
+    if(!current.active || current.draft?.id!==id || current.draft.revision!==revision ||
+      (current.activation && !current.activation.completed_at))throw new ConfigurationConflict();
     return {active:current.active,draft:current.draft};
   }
 
   async function openDraft(client:PoolClient,actor:Actor,source:Version|null) {
-    const {active,draft}=await workspace(client);
-    if(draft)throw new ConfigurationConflict();
+    const {active,draft,activation}=await workspace(client);
+    if(draft || (activation && !activation.completed_at))throw new ConfigurationConflict();
     if(!active){
       const id=randomUUID();
       await client.query(`INSERT INTO search_console.configuration_versions(id,kind,settings,actor_id,request_id)
-        VALUES($1,'baseline',$2,$3,$4)`,[id,effective,actor.id,actor.requestId]);
+        VALUES($1,'baseline',$2,$3,$4)`,[id,effective(),actor.id,actor.requestId]);
       await client.query("INSERT INTO search_console.configuration_state(active_version) VALUES($1)",[id]);
     }
     await client.query(`UPDATE search_console.configuration_state SET draft_id=$1,draft_revision=1,
       draft_values=$2,restored_from=$3,validation=NULL WHERE singleton`,
-    [randomUUID(),source?.settings??active?.settings??effective,source?.id??null]);
+    [randomUUID(),source?.settings??active?.settings??effective(),source?.id??null]);
     return workspace(client);
   }
 
   return {
     read:()=>transaction(true,workspace),
+    runtimeTarget(){
+      return transaction(true,async client=>{
+        const {rows:[state]}=await client.query<Pick<State,"active_version">>(
+          "SELECT active_version FROM search_console.configuration_state WHERE singleton");
+        const {rows:[pending]}=await client.query<PendingActivation>(`SELECT ${activationFields},requesting_api,api_instance
+          FROM search_console.configuration_activations WHERE completed_at IS NULL`);
+        return {active:state?await findVersion(client,state.active_version):null,
+          pending:pending?{...pending,version:(await findVersion(client,pending.version_id))!}:null};
+      });
+    },
+    activate(id:string,revision:number,versionId:string,mode:ConfigurationApplyMode,instance:string,actor:Actor){
+      return transaction(false,async client=>{
+        const {active,draft}=await checkedDraft(client,id,revision);
+        const version=draft.validation?.version_id===versionId?await findVersion(client,versionId):null;
+        if(!version || version.kind!=="validated" || version.base_version!==active.id ||
+          validateConfiguration(active.settings,version.settings,effective()).length ||
+          mode!==configurationApplyMode(active.settings,version.settings))
+          throw new ConfigurationConflict();
+        await client.query(`INSERT INTO search_console.configuration_activations(id,version_id,mode,requested_by,request_id,requesting_api)
+          VALUES($1,$2,$3,$4,$5,$6)`,[randomUUID(),versionId,mode,actor.id,actor.requestId,instance]);
+        return workspace(client);
+      });
+    },
+    acknowledge(id:string,instance:string){
+      return transaction(false,async client=>{
+        const {rows:[pending]}=await client.query<PendingActivation>(`UPDATE search_console.configuration_activations
+          SET api_ack_at=CASE WHEN api_instance=$2 THEN api_ack_at ELSE clock_timestamp() END,api_instance=$2
+          WHERE id=$1 AND completed_at IS NULL AND (mode='runtime_rebuild' OR requesting_api<>$2)
+          RETURNING ${activationFields},requesting_api,api_instance`,[id,instance]);
+        if(pending?.worker_ack_at){
+          await client.query(`UPDATE search_console.configuration_state SET active_version=$1,${clearDraft}
+            WHERE singleton`,[pending.version_id]);
+          await client.query("UPDATE search_console.configuration_activations SET completed_at=clock_timestamp() WHERE id=$1",[id]);
+        }
+      });
+    },
     versions(before:string|null){
       return transaction(true,async client=>{
         const {rows}=await client.query<Version>(`SELECT ${versionFields} FROM search_console.configuration_versions
@@ -97,7 +143,7 @@ export function createConsoleConfiguration(database:Pick<Pool,"connect">,effecti
     validate(id:string,revision:number,actor:Actor){
       return transaction(false,async client=>{
         const {active,draft}=await checkedDraft(client,id,revision);
-        const issues=validateConfiguration(active.settings,draft.settings,effective);
+        const issues=validateConfiguration(active.settings,draft.settings,effective());
         let versionId:string|null=null;
         if(!issues.length){
           const {rows:[existing]}=await client.query<{id:string}>(`SELECT id FROM search_console.configuration_versions
@@ -116,12 +162,22 @@ export function createConsoleConfiguration(database:Pick<Pool,"connect">,effecti
     discard(id:string,revision:number){
       return transaction(false,async client=>{
         await checkedDraft(client,id,revision);
-        await client.query(`UPDATE search_console.configuration_state SET draft_id=NULL,draft_revision=NULL,
-          draft_values=NULL,restored_from=NULL,validation=NULL WHERE singleton`);
+        await client.query(`UPDATE search_console.configuration_state SET ${clearDraft} WHERE singleton`);
         return workspace(client);
       });
     },
   };
+}
+
+/** Called only between attempts. Worker settings are deployment-managed in this version. */
+export async function acknowledgeWorkerConfiguration(database:Pick<Pool,"connect">) {
+  const client=await database.connect();
+  let reusable=false;
+  try {
+    await client.query(`UPDATE search_console.configuration_activations SET worker_ack_at=clock_timestamp()
+      WHERE completed_at IS NULL AND worker_ack_at IS NULL`);
+    reusable=true;
+  } finally {client.release(!reusable);}
 }
 
 export type ConsoleConfigurationRepository=ReturnType<typeof createConsoleConfiguration>;

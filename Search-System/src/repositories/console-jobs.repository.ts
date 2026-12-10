@@ -16,9 +16,9 @@ type Database=Pick<Pool,"connect">;
 type JobRow={
   id:string;number:string;kind:string;scope:JobScope;state:JobState;attempt:number;checkpoint:Checkpoint|null;
   lease_until:Date|null;created_at:Date;updated_at:Date;
-  options:EmbeddingJobOptions|null;
+  options:EmbeddingJobOptions|null;configuration_version:string|null;
 };
-const columns="id,number,kind,scope,state,attempt,checkpoint,lease_until,created_at,updated_at,options";
+const columns="id,number,kind,scope,state,attempt,checkpoint,lease_until,created_at,updated_at,options,configuration_version";
 
 export class JobConflict extends Error {}
 
@@ -47,8 +47,9 @@ export function createConsoleJobs(database:Database) {
   return {
     submit(kind:string,scope:JobScope,key:string,actor:{id:string;requestId:string},options:EmbeddingJobOptions|null=null) {
       return transaction(database,async client=>{
-        const inserted=(await client.query<JobRow>(`INSERT INTO search_console.jobs(id,owner_id,idempotency_key,kind,scope,options)
-          VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(owner_id,idempotency_key) DO NOTHING RETURNING ${columns}`,
+        const inserted=(await client.query<JobRow>(`INSERT INTO search_console.jobs(id,owner_id,idempotency_key,kind,scope,options,configuration_version)
+          VALUES($1,$2,$3,$4,$5,$6,(SELECT active_version FROM search_console.configuration_state WHERE singleton))
+          ON CONFLICT(owner_id,idempotency_key) DO NOTHING RETURNING ${columns}`,
         [randomUUID(),actor.id,key,kind,scope,options])).rows[0];
         if(inserted){await event(client,inserted,"queued",actor);return {job:inserted,created:true};}
         const {rows:[existing]}=await client.query<JobRow>(`SELECT ${columns} FROM search_console.jobs

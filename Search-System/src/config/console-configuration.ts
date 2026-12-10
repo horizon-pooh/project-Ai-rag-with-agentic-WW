@@ -11,6 +11,7 @@ export const configurationFields={
 
 export type ConfigurationField=keyof typeof configurationFields;
 export type ConfigurationValues=Record<ConfigurationField,number>;
+export type ConfigurationApplyMode=typeof configurationFields[ConfigurationField]["apply_mode"];
 export type ConfigurationIssue={field:ConfigurationField|null;code:"out_of_range"|"no_changes"|"effective_drift"};
 export const configurationKeys=Object.keys(configurationFields) as ConfigurationField[];
 
@@ -18,6 +19,10 @@ export function diffConfiguration(base:ConfigurationValues,draft:ConfigurationVa
   return configurationKeys.filter(key=>base[key]!==draft[key]).map(field=>({
     field,before:base[field],after:draft[field],apply_mode:configurationFields[field].apply_mode,
   }));
+}
+
+export function configurationApplyMode(base:ConfigurationValues,next:ConfigurationValues):ConfigurationApplyMode {
+  return base.catalog_pool_max===next.catalog_pool_max?"runtime_rebuild":"controlled_restart";
 }
 
 export function validateConfiguration(base:ConfigurationValues,draft:ConfigurationValues,effective:ConfigurationValues) {

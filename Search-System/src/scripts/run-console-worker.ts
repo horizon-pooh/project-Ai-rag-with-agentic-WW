@@ -11,6 +11,7 @@ import {createWorkerJobs} from "../repositories/console-jobs.repository.js";
 import {EmbeddingBackfillRepository} from "../repositories/embedding-backfill.repository.js";
 import {runConsoleWorker,verifyJob,type JobHandler} from "../runtime/console-job-worker.js";
 import {createConsoleEmbeddingJob} from "../runtime/console-embedding-job.js";
+import {acknowledgeWorkerConfiguration} from "../repositories/console-configuration.repository.js";
 
 const stop=new AbortController();
 const abort=()=>stop.abort();
@@ -33,7 +34,9 @@ try {
         profile:config.profile,artifactSha256:config.sha,
       }));
     }
-    await runConsoleWorker(createWorkerJobs(db),handlers,stop.signal,error=>reportCode(databaseErrorCode(error)));
+    await runConsoleWorker(createWorkerJobs(db),handlers,stop.signal,error=>reportCode(databaseErrorCode(error)),{
+      beforeClaim:()=>acknowledgeWorkerConfiguration(db),
+    });
   } finally {await Promise.all([db.close(),catalog?.close()]);}
 } catch(error) {
   reportCode(databaseErrorCode(error));

@@ -14,6 +14,7 @@ import {migrateConsoleUp,planConsoleMigrations} from "../src/database/migrations
 import {buildApp} from "../src/app.js";
 import {csrfToken,sessionHash} from "../src/services/console-credentials.js";
 import {createWorkerJobs} from "../src/repositories/console-jobs.repository.js";
+import {acknowledgeWorkerConfiguration} from "../src/repositories/console-configuration.repository.js";
 import {runConsoleWorker,verifyJob} from "../src/runtime/console-job-worker.js";
 import {createSearchDatabase} from "../src/database/postgres.js";
 import {createPostgresCatalogRepository} from "../src/repositories/postgres-catalog.repository.js";
@@ -30,7 +31,7 @@ const native=process.env.CONSOLE_DB_TEST_NATIVE==="1";
 const directory=resolve("migrations-console");
 const invalid={code:"CONSOLE_DB_IDENTITY_INVALID"};
 const migrationNames=["0001_console_schema","0002_admin_auth","0003_search_telemetry","0004_playground_history_source",
-  "0005_search_execution_trace","0006_durable_jobs","0007_embedding_job_options","0008_configuration_drafts"];
+  "0005_search_execution_trace","0006_durable_jobs","0007_embedding_job_options","0008_configuration_drafts","0009_configuration_activation"];
 
 async function freePort() {
   const server=createServer();
@@ -117,7 +118,7 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
         const {rows:[ledger]}=await migrator.query(`SELECT
           (SELECT count(*)::int FROM console_migrations.checksums) AS checksums,
           (SELECT count(*)::int FROM console_migrations.pgmigrations) AS history`);
-        assert.deepEqual(ledger,{checksums:8,history:8});
+        assert.deepEqual(ledger,{checksums:9,history:9});
       });
       await t.test("runtime passes identity but cannot migrate, create objects or read the ledger",async()=>{
         assert.deepEqual(await runtime.check(),{database:"search_console",role:"search_console_api",readOnly:false});
@@ -786,7 +787,7 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
           assert.equal((await repo.list(scope,null))?.items.length,1);
         } finally {await pool.end();}
       });
-      await t.test("configuration versions are masked, immutable and restored only as drafts",async()=>{
+      await t.test("configuration versions are masked, immutable and restored only as drafts",async configurationTests=>{
         const origin="http://127.0.0.1:3000",cookieToken=randomBytes(32).toString("base64url");
         const apiToken=randomBytes(32).toString("base64url"),unusedModelSecret=randomBytes(20).toString("hex");
         const settings={CONSOLE_DATABASE_ENABLED:"true",CONSOLE_ORIGIN:origin,NODE_ENV:"development",HOST:"127.0.0.1",
@@ -853,7 +854,6 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
           assert.deepEqual(versions.map((item:{kind:string})=>item.kind),["validated","baseline"]);
           assert.equal((await send(`/versions?before=${versions[0].number}`)).json().items[0].id,state.active.id);
           await assert.rejects(runtime.pool.query("UPDATE search_console.configuration_versions SET kind='baseline'"),{code:"42501"});
-          await assert.rejects(runtime.pool.query("UPDATE search_console.configuration_state SET active_version=active_version"),{code:"42501"});
 
           process.env.SEARCH_QUERY_CACHE_MAX_ENTRIES="64";
           other=buildApp({logger:false});
@@ -882,6 +882,110 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
           assert.deepEqual(restored.draft.settings,candidate);
           assert.equal(restored.active.id,state.active.id);
           assert.deepEqual((await send("")).json().effective.values,values);
+          await other.close();
+          other=undefined;
+          process.env.SEARCH_QUERY_CACHE_MAX_ENTRIES=settings.SEARCH_QUERY_CACHE_MAX_ENTRIES;
+
+          await configurationTests.test("runtime activation drains the worker, pins jobs and survives a controlled restart",async()=>{
+            const workerDb=createConsoleDatabase(readConsoleWorkerDatabaseConfig({
+              CONSOLE_WORKER_DATABASE_URL:`postgresql://search_console_worker@127.0.0.1:${port}/search_console`,
+              CONSOLE_WORKER_DATABASE_PASSWORD:workerPass,
+            }),undefined,"worker");
+            const stopWorker=new AbortController(),failures:unknown[]=[];
+            let release!:()=>void;
+            const hold=new Promise<void>(resolve=>{release=resolve;});
+            let runningVersion:string|null|undefined;
+            const worker=runConsoleWorker(createWorkerJobs(workerDb),new Map([["verification",async({job,save})=>{
+              runningVersion=job.configuration_version;
+              await save({step:"started"});
+              await hold;
+              await save({step:"verified"});
+            }]]),stopWorker.signal,error=>failures.push(error),{
+              pollMs:35,beforeClaim:()=>acknowledgeWorkerConfiguration(workerDb),
+            });
+            async function waitFor<T>(load:()=>Promise<T>,accept:(result:T)=>boolean) {
+              const deadline=performance.now()+5_000;
+              do {
+                const result=await load();
+                if(accept(result))return result;
+                await delay(30);
+              } while(performance.now()<deadline);
+              assert.fail("Configuration or job did not reach the expected state");
+            }
+            try {
+              const jobs="/admin/api/v1/jobs";
+              const submit=async(key:string)=>{
+                const result=await app!.inject({url:jobs,method:"POST",headers:{...headers,"idempotency-key":key},
+                  payload:{kind:"verification",scope:"products"}});
+                assert.equal(result.statusCode,201,result.body);
+                return result.json().job;
+              };
+              const prior=await submit("before-configuration-activation");
+              assert.equal(prior.configuration_version,state.active.id);
+              await waitFor(async()=>(await app!.inject({url:`${jobs}/${prior.id}`,headers})).json().job,
+                job=>job?.checkpoint?.step==="started");
+
+              const hot={...values,query_cache_ttl_ms:34_000};
+              const restoredPath=`/drafts/${restored.draft.id}`;
+              assert.equal((await send(`${restoredPath}/edit`,{revision:1,settings:hot})).statusCode,200);
+              const hotId=(await send(`${restoredPath}/validate`,{revision:2})).json().draft.validation.version_id;
+              const activate={revision:2,version_id:hotId,mode:"runtime_rebuild",confirm:true};
+              assert.equal((await send(`${restoredPath}/activate`,{...activate,confirm:false})).statusCode,400);
+              assert.equal((await send(`${restoredPath}/activate`,{...activate,mode:"controlled_restart"})).statusCode,409);
+              const accepted=await send(`${restoredPath}/activate`,activate);
+              assert.equal(accepted.statusCode,200,accepted.body);
+              assert.equal(accepted.json().activation.completed_at,null);
+              assert.equal((await send(`${restoredPath}/discard`,{revision:2})).statusCode,409);
+              assert.equal((await send(`${restoredPath}/activate`,activate)).statusCode,409);
+
+              // This fixture dropped the readiness function for the Aliases test. A failed candidate must keep the old values.
+              await delay(1_200);
+              const failed=(await send("")).json();
+              assert.equal(failed.activation.api_ack_at,null);
+              assert.deepEqual(failed.effective.values,values);
+              await catalog.query(`CREATE FUNCTION catalog_search.search_products_keyword(text[],jsonb)
+                RETURNS jsonb LANGUAGE sql AS 'SELECT NULL::jsonb';
+                CREATE FUNCTION catalog_search.category_id_scope(text[]) RETURNS jsonb LANGUAGE sql AS 'SELECT NULL::jsonb'`);
+              const get=async()=>(await send("")).json();
+              const apiReady=await waitFor(get,result=>!!result.activation?.api_ack_at);
+              assert.equal(apiReady.active.id,state.active.id);
+              assert.equal(apiReady.effective.version_id,hotId);
+              assert.equal(apiReady.activation.worker_ack_at,null);
+              assert.equal(runningVersion,state.active.id);
+              release();
+              const applied=await waitFor(get,result=>!!result.activation?.completed_at);
+              assert.equal(applied.active.id,hotId);
+              assert.equal(applied.draft,null);
+              assert.deepEqual(applied.effective.values,hot);
+              assert.equal((await submit("after-configuration-activation")).configuration_version,hotId);
+              const oldJob=(await app!.inject({url:`${jobs}/${prior.id}`,headers})).json().job;
+              assert.equal(oldJob.configuration_version,state.active.id);
+
+              const restartDraft=(await send("/drafts",{})).json().draft;
+              const restartPath=`/drafts/${restartDraft.id}`,restartValues={...hot,catalog_pool_max:3};
+              assert.equal((await send(`${restartPath}/edit`,{revision:1,settings:restartValues})).statusCode,200);
+              const restartId=(await send(`${restartPath}/validate`,{revision:2})).json().draft.validation.version_id;
+              assert.equal((await send(`${restartPath}/activate`,{revision:2,version_id:restartId,
+                mode:"controlled_restart",confirm:true})).statusCode,200);
+              await waitFor(get,result=>!!result.activation?.worker_ack_at);
+              await delay(1_100);
+              const waiting=await get();
+              assert.equal(waiting.activation.api_ack_at,null);
+              assert.equal(waiting.active.id,hotId);
+              assert.deepEqual(waiting.effective.values,hot);
+              await app!.close();
+              app=buildApp({logger:false});
+              const restarted=await waitFor(get,result=>!!result.activation?.completed_at);
+              assert.equal(restarted.active.id,restartId);
+              assert.equal(restarted.effective.version_id,restartId);
+              assert.deepEqual(restarted.effective.values,restartValues);
+              await app.close();
+              app=buildApp({logger:false});
+              assert.deepEqual((await get()).effective.values,restartValues);
+              await assert.rejects(workerDb.pool.query("UPDATE search_console.configuration_state SET active_version=active_version"),{code:"42501"});
+              assert.deepEqual(failures,[]);
+            } finally {release();stopWorker.abort();await worker;await workerDb.close();}
+          });
         } finally {
           try {await Promise.all([app?.close(),other?.close()]);}
           finally {

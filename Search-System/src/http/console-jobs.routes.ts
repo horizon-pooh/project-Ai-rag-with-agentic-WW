@@ -20,7 +20,7 @@ const ok={...consoleEnvelope,status:{const:"ok"}};
 const job=objectSchema({
   id:uuid,number:cursor,kind:text,scope,state:{enum:jobStates},attempt:count,
   checkpoint:nullable({type:"object",additionalProperties:true}),
-  options:nullable(embeddingOptions),
+  options:nullable(embeddingOptions),configuration_version:nullable(uuid),
   lease_until:nullable(timestamp),created_at:timestamp,updated_at:timestamp,
 });
 const detail=objectSchema({...ok,job,attempts:{type:"array",items:objectSchema({

@@ -2,7 +2,8 @@ import type {Pool} from "pg";
 import {readCategorySemanticConfig} from "../config/category-semantic.config.js";
 import {CATALOG_POOL_LIMITS,readDatabaseConfig} from "../config/database.config.js";
 import {readProductHybridConfig} from "../config/product-hybrid.config.js";
-import {DEFAULT_QUERY_CACHE_CONFIG,readQueryCacheConfig} from "../config/query-cache.config.js";
+import {DEFAULT_QUERY_CACHE_CONFIG,readQueryCacheConfig,validateQueryCacheConfig,type QueryCacheConfig} from "../config/query-cache.config.js";
+import type {ConfigurationValues} from "../config/console-configuration.js";
 import {readToolApiConfig,type ToolApiConfig} from "../config/tool-api.config.js";
 import {createSearchDatabase,type DatabaseLifecycle} from "../database/postgres.js";
 import {createQueryEmbeddingCache,type QueryEmbeddingCache} from "../embeddings/query-embedding-cache.js";
@@ -33,40 +34,54 @@ export function createSearchRuntime(options:SearchRuntimeOptions,env:NodeJS.Proc
     throw new Error("Enabled Tool API requires PostgreSQL catalog access");
 
   const cacheConfig=api && !options.queryCache?readQueryCacheConfig(env):null;
-  const queryCache=api?(options.queryCache??createQueryEmbeddingCache(cacheConfig!)):null;
   const semanticConfig=api && options.categorySemantic===undefined?readCategorySemanticConfig(env):null;
   const hybridConfig=api && options.productHybrid===undefined?readProductHybridConfig(env):null;
-  const categorySemantic=options.categorySemantic??(semanticConfig && queryCache?
-    createCategorySemanticEngine(semanticConfig,undefined,{queryCache}):null);
-  const productHybrid=options.productHybrid??(hybridConfig && queryCache?
-    createProductHybridEngine(hybridConfig,undefined,{queryCache}):null);
   const managedDatabase=config?createSearchDatabase(config,onIdleError):null;
   const database=options.database===undefined?managedDatabase:options.database;
   const pool=database?.pool;
-  const catalog=api?(options.catalog??(pool?createPostgresCatalogRepository(pool,{
-    categorySemantic,productHybrid,verify:managedDatabase?.verify,
-  }):null)):null;
+  function buildService(cache:QueryCacheConfig|null) {
+    const queryCache=api?(options.queryCache??createQueryEmbeddingCache(cache!)):null;
+    const categorySemantic=options.categorySemantic??(semanticConfig && queryCache?
+      createCategorySemanticEngine(semanticConfig,undefined,{queryCache}):null);
+    const productHybrid=options.productHybrid??(hybridConfig && queryCache?
+      createProductHybridEngine(hybridConfig,undefined,{queryCache}):null);
+    const catalog=api?(options.catalog??(pool?createPostgresCatalogRepository(pool,{
+      categorySemantic,productHybrid,verify:managedDatabase?.verify,
+    }):null)):null;
+    let closing:Promise<void>|undefined;
+    return {service:catalog?createToolApiService(catalog):null,categorySemantic,productHybrid,
+      close(){return closing??=Promise.resolve().then(()=>queryCache?.close());}};
+  }
+  const initial=buildService(cacheConfig);
   const modelConfig=hybridConfig??semanticConfig;
   const model=modelConfig?createLlamaEmbeddingProvider({...modelConfig,
     bounds:{...modelConfig.bounds,maxAttempts:1,attemptTimeoutMs:3000,totalTimeoutMs:3000}}):null;
   const checkModel:DependencyProbe|undefined=model?signal=>model.embed({
     texts:["ตรวจความพร้อมระบบค้นหาสินค้า"],purpose:"query",signal,
   }):undefined;
-  const service=catalog?createToolApiService(catalog):null;
   let closing:Promise<void>|undefined;
 
   return {
     api,
-    service,
+    service:initial.service,
+    initial,
+    canActivate:Boolean(config && initial.service && cacheConfig && !options.catalog &&
+      options.categorySemantic===undefined && options.productHybrid===undefined),
+    rebuildCache(values:ConfigurationValues) {
+      if(!cacheConfig)throw new Error("Query cache is not managed");
+      const next={...cacheConfig,ttlMs:values.query_cache_ttl_ms,maxEntries:values.query_cache_max_entries};
+      validateQueryCacheConfig(next);
+      return buildService(next);
+    },
     configuration:{
       values:{
         catalog_pool_max:config?.max??CATALOG_POOL_LIMITS.defaultValue,
         query_cache_ttl_ms:cacheConfig?.ttlMs??DEFAULT_QUERY_CACHE_CONFIG.ttlMs,
         query_cache_max_entries:cacheConfig?.maxEntries??DEFAULT_QUERY_CACHE_CONFIG.maxEntries,
       },
-      search_enabled:Boolean(service),
-      product_hybrid_enabled:Boolean(productHybrid),
-      category_semantic_enabled:Boolean(categorySemantic),
+      search_enabled:Boolean(initial.service),
+      product_hybrid_enabled:Boolean(initial.productHybrid),
+      category_semantic_enabled:Boolean(initial.categorySemantic),
       managed_catalog:Boolean(config),
       query_cache_enabled:cacheConfig?.enabled??null,
       embedding_profile:modelConfig?{model_id:modelConfig.modelId,dimensions:modelConfig.profile.dimensions}:null,
@@ -96,7 +111,7 @@ export function createSearchRuntime(options:SearchRuntimeOptions,env:NodeJS.Proc
     }:undefined,
     close() {
       return closing??=(async()=>{
-        try { await queryCache?.close(); }
+        try { await initial.close(); }
         finally { await database?.close(); }
       })();
     },

@@ -136,7 +136,7 @@ test("backfill uses existing storage, exact registry and fenced resumable publis
    finally{await db.query("UPDATE products SET status='published' WHERE id=$1",[Number(d.id)]);}
    });
    const jobInput=(mode:"dry_run"|"write"):Parameters<JobHandler>[0]["job"]=>({
-    id:"fixture",attempt:1,scope:"categories",checkpoint:null,
+     id:"fixture",attempt:1,scope:"categories",checkpoint:null,configuration_version:null,
     options:{mode,model_id:"EM0001",configuration_hash:hash,artifact_sha256:sha,max_documents:2,max_tokens:11,max_seconds:30},
    });
    const adapter=(provider:BackfillProvider)=>createConsoleEmbeddingJob({
