@@ -18,6 +18,7 @@
     "console:db:migrate:up": "tsx src/scripts/migrate-console-database.ts up",
     "console:admin:bootstrap": "tsx src/scripts/bootstrap-console-admin.ts",
     "console:worker": "node --import tsx src/scripts/run-console-worker.ts",
+    "console:e2e:fixture": "node --import tsx tests/fixtures/console-e2e.ts",
     "db:check-access": "tsx src/scripts/check-database-access.ts",
     "db:check-metadata": "tsx src/scripts/check-metadata.ts",
     "db:check-categories": "tsx src/scripts/check-categories.ts",
