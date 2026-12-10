@@ -22,6 +22,7 @@ import {createDemoCatalogWriter} from "./config/demo-catalog-writer.config.js";
 import {createPriceSyncRepository} from "./repositories/console-price-sync.repository.js";
 import {createDocumentTransformRepository} from "./repositories/console-document-transform.repository.js";
 import {createConsoleAliasRepository} from "./repositories/console-aliases.repository.js";
+import {createConsoleConfiguration} from "./repositories/console-configuration.repository.js";
 
 export interface AppOptions extends SearchRuntimeOptions {
   logger?:boolean;
@@ -82,7 +83,10 @@ export function buildApp(options:AppOptions={}) {
      jobs:consoleDb?createConsoleJobs(consoleDb):undefined,
      priceSync:priceSyncPool?createPriceSyncRepository(priceSyncPool):undefined,
      documentTransform:documentTransformPool?createDocumentTransformRepository(documentTransformPool):undefined,
-     aliases:aliasesPool?createConsoleAliasRepository(aliasesPool):undefined,
+      aliases:aliasesPool?createConsoleAliasRepository(aliasesPool):undefined,
+      configuration:consoleDb?{
+        repository:createConsoleConfiguration(consoleDb,runtime.configuration.values),runtime:runtime.configuration,
+      }:undefined,
    catalogInspection:{reader:options.consoleCatalog??runtime.catalogReader,deadlineMs},
    playground:{service:runtime.service,deadlineMs,telemetry},
   readiness:()=>({catalog:catalog(),console:consoleDatabase(),embedding:embedding()})});

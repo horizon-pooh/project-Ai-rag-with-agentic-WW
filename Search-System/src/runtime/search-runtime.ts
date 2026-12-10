@@ -1,8 +1,8 @@
 import type {Pool} from "pg";
 import {readCategorySemanticConfig} from "../config/category-semantic.config.js";
-import {readDatabaseConfig} from "../config/database.config.js";
+import {CATALOG_POOL_LIMITS,readDatabaseConfig} from "../config/database.config.js";
 import {readProductHybridConfig} from "../config/product-hybrid.config.js";
-import {readQueryCacheConfig} from "../config/query-cache.config.js";
+import {DEFAULT_QUERY_CACHE_CONFIG,readQueryCacheConfig} from "../config/query-cache.config.js";
 import {readToolApiConfig,type ToolApiConfig} from "../config/tool-api.config.js";
 import {createSearchDatabase,type DatabaseLifecycle} from "../database/postgres.js";
 import {createQueryEmbeddingCache,type QueryEmbeddingCache} from "../embeddings/query-embedding-cache.js";
@@ -32,7 +32,8 @@ export function createSearchRuntime(options:SearchRuntimeOptions,env:NodeJS.Proc
   if(api && !options.catalog && !options.database?.pool && !config)
     throw new Error("Enabled Tool API requires PostgreSQL catalog access");
 
-  const queryCache=api?(options.queryCache??createQueryEmbeddingCache(readQueryCacheConfig(env))):null;
+  const cacheConfig=api && !options.queryCache?readQueryCacheConfig(env):null;
+  const queryCache=api?(options.queryCache??createQueryEmbeddingCache(cacheConfig!)):null;
   const semanticConfig=api && options.categorySemantic===undefined?readCategorySemanticConfig(env):null;
   const hybridConfig=api && options.productHybrid===undefined?readProductHybridConfig(env):null;
   const categorySemantic=options.categorySemantic??(semanticConfig && queryCache?
@@ -57,6 +58,24 @@ export function createSearchRuntime(options:SearchRuntimeOptions,env:NodeJS.Proc
   return {
     api,
     service,
+    configuration:{
+      values:{
+        catalog_pool_max:config?.max??CATALOG_POOL_LIMITS.defaultValue,
+        query_cache_ttl_ms:cacheConfig?.ttlMs??DEFAULT_QUERY_CACHE_CONFIG.ttlMs,
+        query_cache_max_entries:cacheConfig?.maxEntries??DEFAULT_QUERY_CACHE_CONFIG.maxEntries,
+      },
+      search_enabled:Boolean(service),
+      product_hybrid_enabled:Boolean(productHybrid),
+      category_semantic_enabled:Boolean(categorySemantic),
+      managed_catalog:Boolean(config),
+      query_cache_enabled:cacheConfig?.enabled??null,
+      embedding_profile:modelConfig?{model_id:modelConfig.modelId,dimensions:modelConfig.profile.dimensions}:null,
+      credential_status:{
+        search_token:api?"configured":"not_configured",
+        catalog_password:config?"configured":"not_configured",
+        embedding_api_key:modelConfig?.apiKey?"configured":"not_configured",
+      } as const,
+    },
     catalogReader:managedDatabase?createConsoleCatalogReader(managedDatabase.pool,managedDatabase.verify,{
       product:hybridConfig,category:semanticConfig,
     }):undefined,

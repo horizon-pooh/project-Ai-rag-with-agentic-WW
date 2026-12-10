@@ -1,6 +1,7 @@
 import type { PoolConfig } from "pg";
 
 export const CATALOG_STATEMENT_TIMEOUT_MS=10_000;
+export const CATALOG_POOL_LIMITS={min:1,max:5,defaultValue:5} as const;
 
 export type DataSource = "mock" | "postgres";
 export interface DatabaseConfig {
@@ -37,13 +38,15 @@ export function readDatabaseConfig(values: NodeJS.ProcessEnv): DatabaseConfig | 
   }
   const password = values.SEARCH_DATABASE_PASSWORD;
   if (!password || password.trim() === "") throw new Error("SEARCH_DATABASE_PASSWORD is required");
-  const maxText = values.SEARCH_DATABASE_POOL_MAX ?? "5";
-  if (!/^[1-5]$/.test(maxText)) throw new Error("SEARCH_DATABASE_POOL_MAX must be an integer from 1 to 5");
+  const maxText = values.SEARCH_DATABASE_POOL_MAX ?? String(CATALOG_POOL_LIMITS.defaultValue);
+  const max=Number(maxText);
+  if (!/^[1-9][0-9]*$/.test(maxText) || max<CATALOG_POOL_LIMITS.min || max>CATALOG_POOL_LIMITS.max)
+    throw new Error("SEARCH_DATABASE_POOL_MAX must be an integer from 1 to 5");
   const port = Number(url.port || "5432");
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid database port");
   return {
     host: url.hostname === "[::1]" ? "::1" : url.hostname, port,
-    database: "supabase_db_product", user: "search_api", password, max: Number(maxText),
+    database: "supabase_db_product", user: "search_api", password, max,
   };
 }
 

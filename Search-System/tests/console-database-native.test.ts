@@ -29,7 +29,8 @@ const exec=promisify(execFile);
 const native=process.env.CONSOLE_DB_TEST_NATIVE==="1";
 const directory=resolve("migrations-console");
 const invalid={code:"CONSOLE_DB_IDENTITY_INVALID"};
-const migrationNames=["0001_console_schema","0002_admin_auth","0003_search_telemetry","0004_playground_history_source","0005_search_execution_trace","0006_durable_jobs","0007_embedding_job_options"];
+const migrationNames=["0001_console_schema","0002_admin_auth","0003_search_telemetry","0004_playground_history_source",
+  "0005_search_execution_trace","0006_durable_jobs","0007_embedding_job_options","0008_configuration_drafts"];
 
 async function freePort() {
   const server=createServer();
@@ -116,7 +117,7 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
         const {rows:[ledger]}=await migrator.query(`SELECT
           (SELECT count(*)::int FROM console_migrations.checksums) AS checksums,
           (SELECT count(*)::int FROM console_migrations.pgmigrations) AS history`);
-        assert.deepEqual(ledger,{checksums:7,history:7});
+        assert.deepEqual(ledger,{checksums:8,history:8});
       });
       await t.test("runtime passes identity but cannot migrate, create objects or read the ledger",async()=>{
         assert.deepEqual(await runtime.check(),{database:"search_console",role:"search_console_api",readOnly:false});
@@ -784,6 +785,111 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
           assert.deepEqual((await repo.audit(alias.id,null))?.events.map(event=>event.version),[2,1]);
           assert.equal((await repo.list(scope,null))?.items.length,1);
         } finally {await pool.end();}
+      });
+      await t.test("configuration versions are masked, immutable and restored only as drafts",async()=>{
+        const origin="http://127.0.0.1:3000",cookieToken=randomBytes(32).toString("base64url");
+        const apiToken=randomBytes(32).toString("base64url"),unusedModelSecret=randomBytes(20).toString("hex");
+        const settings={CONSOLE_DATABASE_ENABLED:"true",CONSOLE_ORIGIN:origin,NODE_ENV:"development",HOST:"127.0.0.1",
+          CONSOLE_DATABASE_URL:`postgresql://search_console_api@127.0.0.1:${port}/search_console`,CONSOLE_DATABASE_PASSWORD:apiPass,
+          SEARCH_API_ENABLED:"true",SEARCH_API_TOKEN:apiToken,DATA_SOURCE:"postgres",
+          SEARCH_DATABASE_URL:`postgresql://search_api@127.0.0.1:${port}/supabase_db_product`,SEARCH_DATABASE_PASSWORD:catalogPass,
+          SEARCH_DATABASE_POOL_MAX:"4",SEARCH_QUERY_CACHE_TTL_MS:"45000",SEARCH_QUERY_CACHE_MAX_ENTRIES:"96",
+          SEARCH_CATEGORY_SEMANTIC_ENABLED:"false",SEARCH_PRODUCT_HYBRID_ENABLED:"false",LLAMA_EMBEDDING_API_KEY:unusedModelSecret};
+        const previous=Object.fromEntries(Object.keys(settings).map(key=>[key,process.env[key]]));
+        Object.assign(process.env,settings);
+        let app:ReturnType<typeof buildApp>|undefined,other:ReturnType<typeof buildApp>|undefined;
+        try {
+          await consoleAdmin.query(`INSERT INTO search_console.admin_sessions(token_hash,user_id)
+            SELECT $1,id FROM search_console.admin_users WHERE username='fixture-admin'`,[sessionHash(cookieToken)]);
+          app=buildApp({logger:false});
+          const path="/admin/api/v1/configuration";
+          const headers={origin,cookie:`search_console_dev=${cookieToken}`,"x-csrf-token":csrfToken(cookieToken)};
+          const send=(suffix:string,payload?:object)=>app!.inject({
+            url:path+suffix,method:payload?"POST":"GET",headers,payload,
+          });
+          assert.equal((await app.inject({url:path,headers:{authorization:`Bearer ${apiToken}`}})).statusCode,401);
+          assert.equal((await app.inject({method:"POST",url:`${path}/drafts`,headers:{...headers,"x-csrf-token":"wrong"},payload:{}})).statusCode,403);
+          assert.equal((await app.inject({method:"POST",url:`${path}/drafts`,headers:{...headers,origin:"https://wrong.test"},payload:{}})).statusCode,403);
+          const initial=await send("");
+          assert.equal(initial.statusCode,200,initial.body);
+          const values={catalog_pool_max:4,query_cache_ttl_ms:45_000,query_cache_max_entries:96};
+          assert.deepEqual(initial.json().effective.values,values);
+          assert.deepEqual(initial.json().effective.credential_status,{
+            search_token:"configured",catalog_password:"configured",console_password:"configured",embedding_api_key:"not_configured",
+          });
+          for(const secret of [cookieToken,apiToken,apiPass,catalogPass,unusedModelSecret])assert.ok(!initial.body.includes(secret));
+          assert.equal(initial.json().active,null);
+          assert.equal((await send("/versions")).json().items.length,0);
+
+          const create=await send("/drafts",{});
+          assert.equal(create.statusCode,200,create.body);
+          const state=create.json(),draft=state.draft;
+          assert.deepEqual(state.active.settings,values);
+          assert.equal(state.active.kind,"baseline");
+          assert.equal(draft.revision,1);
+          assert.equal((await send("/drafts",{})).statusCode,409);
+          const action=(name:string,payload:object)=>send(`/drafts/${draft.id}/${name}`,payload);
+          assert.deepEqual((await action("validate",{revision:1})).json().draft.validation.issues,[{field:null,code:"no_changes"}]);
+          const unexpected=await action("edit",{revision:1,settings:{...values,token:apiToken,password:apiPass}});
+          assert.equal(unexpected.statusCode,400,unexpected.body);
+          assert.ok(!unexpected.body.includes(apiPass) && !unexpected.body.includes(apiToken));
+          assert.equal((await action("edit",{revision:1,settings:{...values,query_cache_ttl_ms:"100"}})).statusCode,400);
+          const invalid=await action("edit",{revision:1,settings:{...values,catalog_pool_max:6,query_cache_ttl_ms:0}});
+          assert.equal(invalid.statusCode,200,invalid.body);
+          assert.equal(invalid.json().draft.validation,null);
+          const checked=(await action("validate",{revision:2})).json();
+          assert.deepEqual(checked.draft.validation,{ok:false,version_id:null,issues:[
+            {field:"catalog_pool_max",code:"out_of_range"},{field:"query_cache_ttl_ms",code:"out_of_range"},
+          ]});
+          const candidate={...values,catalog_pool_max:3};
+          const edited=(await action("edit",{revision:2,settings:candidate})).json();
+          assert.deepEqual(edited.diff,[{field:"catalog_pool_max",before:4,after:3,apply_mode:"controlled_restart"}]);
+          assert.equal(edited.draft.validation,null);
+          const validated=(await action("validate",{revision:3})).json();
+          assert.equal(validated.draft.validation.ok,true);
+          const saved=validated.draft.validation.version_id;
+          assert.equal((await action("validate",{revision:3})).json().draft.validation.version_id,saved);
+          const versions=(await send("/versions")).json().items;
+          assert.deepEqual(versions.map((item:{kind:string})=>item.kind),["validated","baseline"]);
+          assert.equal((await send(`/versions?before=${versions[0].number}`)).json().items[0].id,state.active.id);
+          await assert.rejects(runtime.pool.query("UPDATE search_console.configuration_versions SET kind='baseline'"),{code:"42501"});
+          await assert.rejects(runtime.pool.query("UPDATE search_console.configuration_state SET active_version=active_version"),{code:"42501"});
+
+          process.env.SEARCH_QUERY_CACHE_MAX_ENTRIES="64";
+          other=buildApp({logger:false});
+          const drift=(await other.inject({url:path,headers})).json();
+          assert.equal(drift.matches_effective,false);
+          assert.equal(drift.effective.values.query_cache_max_entries,64);
+          assert.equal(drift.draft.validation,null);
+          const driftValidation=(await other.inject({method:"POST",url:`${path}/drafts/${draft.id}/validate`,headers,
+            payload:{revision:3}})).json();
+          assert.deepEqual(driftValidation.draft.validation.issues,[{field:null,code:"effective_drift"}]);
+          assert.equal((await action("validate",{revision:3})).json().draft.validation.version_id,saved);
+
+          const overlapping=await Promise.all([
+            action("edit",{revision:3,settings:{...candidate,query_cache_max_entries:68}}),
+            action("edit",{revision:3,settings:{...candidate,query_cache_max_entries:72}}),
+          ]);
+          assert.deepEqual(overlapping.map(r=>r.statusCode).sort(),[200,409]);
+          assert.equal(overlapping.find(r=>r.statusCode===200)!.json().draft.validation,null);
+          assert.equal((await send(`/versions/${saved}/restore`,{})).statusCode,409);
+          assert.equal((await action("discard",{revision:4})).json().draft,null);
+          assert.equal((await send(`/versions/${randomUUID()}/restore`,{})).statusCode,404);
+          const restored=(await send(`/versions/${saved}/restore`,{})).json();
+          assert.notEqual(restored.draft.id,draft.id);
+          assert.equal(restored.draft.restored_from,saved);
+          assert.equal(restored.draft.validation,null);
+          assert.deepEqual(restored.draft.settings,candidate);
+          assert.equal(restored.active.id,state.active.id);
+          assert.deepEqual((await send("")).json().effective.values,values);
+        } finally {
+          try {await Promise.all([app?.close(),other?.close()]);}
+          finally {
+            for(const [key,value] of Object.entries(previous)){
+              if(value===undefined)delete process.env[key];else process.env[key]=value;
+            }
+          }
+        }
       });
     } finally {await runtime.close();}
   } finally {
