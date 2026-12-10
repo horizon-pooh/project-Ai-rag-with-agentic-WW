@@ -7,3 +7,5 @@
 !src/**
 !deploy/
 !deploy/docker-start.mjs
+!migrations-console/
+!migrations-console/*.sql

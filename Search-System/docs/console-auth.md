@@ -21,7 +21,7 @@ Console ใช้ session cookie แยกจาก Bearer token ของ Publi
    node --env-file=.env.console.local --import tsx src/server.ts
    ```
 
-HTTPS เป็นข้อกำหนดสำหรับ production; HTTP ใช้ได้เฉพาะ dev ที่ทั้ง origin และ binding เป็น loopback เท่านั้น ถ้าฐาน Console ใช้ไม่ได้หรือ migration ยังไม่ครบ โปรเซสยังเริ่มได้ แต่ login/session ตอบ `503` เมื่อไม่สามารถยืนยันกับฐาน การตั้งค่าการ mount credentials ของ Console ใน release ยังอยู่ Commit 60
+HTTPS เป็นข้อกำหนดสำหรับ production; HTTP ใช้ได้เฉพาะ dev ที่ทั้ง origin และ binding เป็น loopback เท่านั้น ถ้าฐาน Console ใช้ไม่ได้หรือ migration ยังไม่ครบ โปรเซสยังเริ่มได้ แต่ login/session ตอบ `503` เมื่อไม่สามารถยืนยันกับฐาน ดูการ mount ไฟล์แยกตาม role ใน [Compose สำหรับ Console ในเครื่อง](console-compose-local.md)
 
 ## สัญญา API
 

@@ -17,7 +17,10 @@ export function backfillArguments(args:string[]) {
   maxSeconds:number("--max-seconds","120"),maxAttempts:3,leaseSeconds:120,after:values["--after"]??null}} as const;
 }
 export async function loadBackfillProfile() {
- const env=parse(await readFile(".env.embedding.local","utf8"));const config=readEmbeddingConfiguration(env);
+  return readBackfillProfile(parse(await readFile(".env.embedding.local","utf8")));
+}
+export function readBackfillProfile(env:NodeJS.ProcessEnv) {
+  const config=readEmbeddingConfiguration(env);
  const sha=env.EMBEDDING_ARTIFACT_SHA256??"";
  if(!/^[0-9a-f]{64}$/.test(sha))throw new Error("Add verified file SHA256 locally before registration/backfill");
  return {...config,sha};

@@ -1,0 +1,76 @@
+import {readDatabaseConfig} from "../config/database.config.js";
+import {readConsoleDatabaseConfig,readConsoleMigrationConfig,readConsoleWorkerDatabaseConfig} from "../config/console-database.config.js";
+import {readConsoleAuthConfig} from "../config/console-auth.config.js";
+import {readEmbeddingWorkerConfig} from "../config/embedding-worker.config.js";
+import {readToolApiConfig} from "../config/tool-api.config.js";
+import {readProductHybridConfig} from "../config/product-hybrid.config.js";
+import {readCategorySemanticConfig} from "../config/category-semantic.config.js";
+import {readQueryCacheConfig} from "../config/query-cache.config.js";
+import {readBackfillProfile} from "../embeddings/backfill.cli.js";
+import {applyServerEnvironment,readPrivateJson,SERVER_KEYS} from "./server-config.js";
+import {readFile} from "node:fs/promises";
+import {parse} from "dotenv";
+
+const modelKeys=SERVER_KEYS.filter(key=>key.startsWith("EMBEDDING_") || key==="LLAMA_EMBEDDING_API_KEY");
+const keys={
+  api:[
+    ...SERVER_KEYS.filter(key=>!["NODE_ENV","HOST","PORT","DATA_SOURCE","SEARCH_API_ENABLED"].includes(key)),
+    "CONSOLE_DATABASE_URL","CONSOLE_DATABASE_PASSWORD","CONSOLE_DATABASE_POOL_MAX","CONSOLE_ORIGIN",
+    "CONSOLE_PRICE_SYNC_DEMO_ENABLED","CONSOLE_PRICE_SYNC_DATABASE_PASSWORD",
+    "CONSOLE_DOCUMENT_TRANSFORM_DEMO_ENABLED","CONSOLE_DOCUMENT_TRANSFORM_DATABASE_PASSWORD",
+    "CONSOLE_ALIASES_DEMO_ENABLED","CONSOLE_ALIASES_DATABASE_PASSWORD",
+  ],
+  worker:[
+    "CONSOLE_WORKER_DATABASE_URL","CONSOLE_WORKER_DATABASE_PASSWORD","CONSOLE_EMBEDDING_ENABLED",
+    "EMBEDDING_WORKER_DATABASE_URL","EMBEDDING_WORKER_DATABASE_PASSWORD",...modelKeys,
+  ],
+  migration:["CONSOLE_MIGRATION_DATABASE_URL","CONSOLE_MIGRATION_DATABASE_PASSWORD"],
+} as const;
+type Role=keyof typeof keys;
+
+export function validateConsoleContainerEnvironment(raw:unknown,role:Role):Record<string,string> {
+  if(!raw || typeof raw!=="object" || Array.isArray(raw))throw new Error("Invalid Console container configuration");
+  const allowed:readonly string[]=keys[role];
+  const entries=Object.entries(raw);
+  if(entries.some(([key,value])=>!allowed.includes(key) || typeof value!=="string" || value.length>8192 || value.includes("\0")))
+    throw new Error("Invalid Console container configuration");
+  const values=Object.fromEntries(entries) as Record<string,string>;
+  if(role==="migration")readConsoleMigrationConfig(values);
+  if(role==="worker"){
+    readConsoleWorkerDatabaseConfig(values);
+    const enabled=values.CONSOLE_EMBEDDING_ENABLED??"false";
+    if(enabled!=="true" && enabled!=="false")throw new Error("Invalid Console worker mode");
+    if(enabled==="true"){
+      readBackfillProfile(values);
+      readEmbeddingWorkerConfig(values);
+    }
+  }
+  if(role==="api"){
+    Object.assign(values,{NODE_ENV:"development",HOST:"127.0.0.1",PORT:"3190",DATA_SOURCE:"postgres",
+      SEARCH_API_ENABLED:"true",CONSOLE_DATABASE_ENABLED:"true"});
+    const auth=readConsoleAuthConfig(values);
+    if(auth.origin!=="http://127.0.0.1:3190")throw new Error("Require the local Console origin");
+    readConsoleDatabaseConfig(values);
+    readDatabaseConfig(values);
+    readToolApiConfig(values);
+    readProductHybridConfig(values);
+    readCategorySemanticConfig(values);
+    readQueryCacheConfig(values);
+  }
+  return values;
+}
+
+export async function loadConsoleContainerEnvironment(path:string,role:Role) {
+  if(process.getuid?.()===0)throw new Error("Run Console containers as the non-root config owner");
+  return validateConsoleContainerEnvironment(await readPrivateJson(path),role);
+}
+
+export async function loadConsoleMigrationEnvironment() {
+  const mounted=process.env.CONSOLE_MIGRATION_CONFIG_FILE;
+  return mounted?loadConsoleContainerEnvironment(mounted,"migration"):parse(await readFile(".env.console-migration.local","utf8"));
+}
+
+export function applyConsoleContainerApiEnvironment(values:Record<string,string>,target:NodeJS.ProcessEnv=process.env) {
+  for(const key of Object.keys(target))if(key.startsWith("CONSOLE_"))delete target[key];
+  applyServerEnvironment(values,target);
+}

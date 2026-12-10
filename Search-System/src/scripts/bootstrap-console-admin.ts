@@ -1,9 +1,9 @@
-import {config as loadEnv} from "dotenv";
 import {Client} from "pg";
 import {readConsoleMigrationConfig} from "../config/console-database.config.js";
 import {databaseErrorCode} from "../database/postgres.js";
 import {bootstrapConsoleAdmin} from "../repositories/console-auth.repository.js";
 import {ADMIN_USERNAME,hashAdminPassword} from "../services/console-credentials.js";
+import {loadConsoleMigrationEnvironment} from "../deployment/console-container-config.js";
 
 async function readPassword():Promise<string> {
   if(process.stdin.isTTY)throw new Error("Pipe the password via stdin instead of typing it in the CLI");
@@ -21,9 +21,7 @@ let client:Client|undefined;
 try {
   const [username,...extra]=process.argv.slice(2);
   if(!username || !ADMIN_USERNAME.test(username) || extra.length)throw new Error("Expected one administrator username");
-  const values:NodeJS.ProcessEnv={};
-  const result=loadEnv({path:".env.console-migration.local",processEnv:values,quiet:true});
-  if(result.error)throw new Error("Missing Console migration environment file");
+  const values=await loadConsoleMigrationEnvironment();
   client=new Client(readConsoleMigrationConfig(values));
   const passwordHash=await hashAdminPassword(await readPassword());
   await client.connect();

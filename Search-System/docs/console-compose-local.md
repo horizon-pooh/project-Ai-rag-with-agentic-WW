@@ -1,0 +1,100 @@
+# รัน Search Console ด้วย Compose ในเครื่องทดสอบ
+
+ใช้ `compose.console.yaml` แยก project ชื่อ `search-console-local` จาก Compose บน BPLUTONIX ชุดนี้ใช้ฐาน PostgreSQL ทดสอบที่มีอยู่บนเครื่อง ไม่สร้าง PostgreSQL container หรือย้ายข้อมูล และยังไม่เสิร์ฟหน้า `/console/` จาก API
+
+| Service | ทำหน้าที่ | Config ที่อ่าน |
+|---|---|---|
+| `api` | Search และ Console API ที่ `127.0.0.1:3190` | `api.json`: บัญชีอ่าน `search_api` ของแค็ตตาล็อก, Search token และ `search_console_api` |
+| `worker` | รับงานคิว Console; โหมดเริ่มต้นรองรับงาน `verification` | `worker.json`: `search_console_worker` |
+| `migration` | one-off ใน profile `tools`; ค่าเริ่มต้นแค่ `plan` | `migration.json`: `search_console_migrator` |
+
+ใช้ Docker Engine บน Linux หรือ Docker Desktop ที่รองรับและเปิด host networking แล้ว (`network_mode: host`) ทั้งฐานทดสอบและโมเดลเสริมต้องเข้าถึงได้ผ่าน loopback จาก container ใช้ Docker context ของเครื่องทดสอบและตรวจว่า 3190 ว่างก่อนเริ่ม การตั้งค่านี้ใช้ HTTP เฉพาะ loopback
+
+## 1. เตรียมฐานและไฟล์ส่วนตัว
+
+เตรียม `search_console` และ role ตาม [คู่มือฐาน Console](console-database.md) พร้อมแค็ตตาล็อกทดสอบ `supabase_db_product` ที่ติดตั้ง Search schema เดิม ใช้ฐานและพอร์ตของเครื่องทดสอบแยกจากงานจริง ตัวอย่างใช้ `55450` เปลี่ยนเป็นพอร์ตทดสอบของคุณ
+
+เก็บ JSON สามไฟล์ไว้นอก repo ใน directory สิทธิ์ `700` แต่ละไฟล์ให้สิทธิ์ `600` และเจ้าของ UID/GID เดียวกับที่ Compose ใช้ ตัวอย่าง `api.json`:
+
+```json
+{
+  "CONSOLE_ORIGIN": "http://127.0.0.1:3190",
+  "CONSOLE_DATABASE_URL": "postgresql://search_console_api@127.0.0.1:55450/search_console",
+  "CONSOLE_DATABASE_PASSWORD": "<console-api-password>",
+  "SEARCH_DATABASE_URL": "postgresql://search_api@127.0.0.1:55450/supabase_db_product",
+  "SEARCH_DATABASE_PASSWORD": "<catalog-reader-password>",
+  "SEARCH_API_TOKEN": "<base64url-token-43-128-characters>"
+}
+```
+
+`worker.json`:
+
+```json
+{
+  "CONSOLE_WORKER_DATABASE_URL": "postgresql://search_console_worker@127.0.0.1:55450/search_console",
+  "CONSOLE_WORKER_DATABASE_PASSWORD": "<worker-password>"
+}
+```
+
+`migration.json`:
+
+```json
+{
+  "CONSOLE_MIGRATION_DATABASE_URL": "postgresql://search_console_migrator@127.0.0.1:55450/search_console",
+  "CONSOLE_MIGRATION_DATABASE_PASSWORD": "<migrator-password>"
+}
+```
+
+อย่าใส่ password ใน URL หรือ Compose variables ตัว mount เป็นแบบอ่านอย่างเดียวและปฏิเสธไฟล์ของ role อื่น ถ้าต้องการ Embedding worker ให้เพิ่ม `CONSOLE_EMBEDDING_ENABLED: "true"`, ตัวแปรของ embedding profile และ `EMBEDDING_WORKER_DATABASE_URL`/`EMBEDDING_WORKER_DATABASE_PASSWORD` ตาม [คู่มืองาน Console](console-jobs.md) ใน `worker.json` เท่านั้น โปรไฟล์โมเดลที่ API ต้องใช้สำหรับค้นหาตั้งใน `api.json` แยกต่างหาก
+
+## 2. Build และลง Console migration
+
+ตั้งค่าพาธจริงและ tag ของ release ที่จะทดสอบ จากโฟลเดอร์ `Search-System` ตัวอย่าง Bash:
+
+```bash
+export CONSOLE_LOCAL_UID="$(id -u)" CONSOLE_LOCAL_GID="$(id -g)"
+export CONSOLE_LOCAL_RUNTIME_IMAGE="search-console-local:<revision>"
+export CONSOLE_LOCAL_MIGRATION_IMAGE="search-console-migration-local:<revision>"
+export CONSOLE_LOCAL_API_CONFIG="$HOME/search-console-local/api.json"
+export CONSOLE_LOCAL_WORKER_CONFIG="$HOME/search-console-local/worker.json"
+export CONSOLE_LOCAL_MIGRATION_CONFIG="$HOME/search-console-local/migration.json"
+dc() { docker compose -f compose.console.yaml "$@"; }
+
+dc --profile tools config --quiet
+dc --profile tools build api migration
+dc run --rm --no-deps migration
+```
+
+ตรวจ `pending` ก่อน แล้วใช้ `up` เฉพาะฐาน Console ที่เตรียมไว้:
+
+```bash
+dc run --rm --no-deps migration dist/scripts/migrate-console-database.js up
+dc run --rm --no-deps migration
+```
+
+รอบหลังควรแสดง `pending: []` เครื่องมือ migration อยู่ใน image แยก และคำสั่งนี้ไม่รัน migration ของแค็ตตาล็อก หากเป็น Console DB ใหม่ ให้ใช้บัญชีแรกจาก stdin:
+
+```bash
+read -rs -p 'Initial Console password: ' console_password
+printf '\n'
+printf '%s\n' "$console_password" | dc run --rm --no-deps -T migration \
+  dist/scripts/bootstrap-console-admin.js local-admin
+unset console_password
+```
+
+## 3. เริ่มและตรวจการกู้คืน
+
+```bash
+dc up -d --no-build --wait api worker
+curl --fail http://127.0.0.1:3190/health
+curl --fail http://127.0.0.1:3190/ready
+dc ps
+```
+
+`/health` ตรวจว่า API ยังทำงาน; `/ready` ตรวจว่า Search พร้อม คิว worker ยืนยันโดยส่งงาน `verification` และดูสถานะ `completed` ตาม [คู่มือ Jobs API](console-jobs.md) ทดสอบการกู้คืนโดย `dc stop worker`, ส่งงานให้ค้าง `queued` แล้ว `dc up -d --no-build worker` งานเดิมต้องไปถึง `completed` โดยไม่ต้องส่งใหม่
+
+## 4. หยุดหรือย้อนรุ่น
+
+ใช้ `dc stop api worker` หรือ `dc down` เพื่อหยุดเฉพาะ project นี้ ฐานอยู่บน host จึงยังเก็บ session, Configuration และคิวไว้ หากย้อนโปรแกรม ให้เลือก **tag ที่เคยทดสอบว่าอ่าน Console schema ปัจจุบันได้** และ JSON ของรุ่นนั้น แล้ว `dc up -d --no-build --force-recreate api worker` อย่าใช้ image ที่ยังไม่รู้ว่าเข้ากับ schema หรือย้อน SQL แบบอัตโนมัติ ถ้ายังไม่มี image ที่เข้ากัน ให้หยุด stack และเก็บฐานไว้ตรวจสอบ หากเปลี่ยนไฟล์ config ด้วยการแทนไฟล์ใหม่ ใช้ `--force-recreate` เพื่อให้ container mount ไฟล์ใหม่
+
+การตรวจของชุดนี้ผ่าน `docker compose config` และทดสอบ entrypoints เป็นโปรเซส Node กับ PostgreSQL ชั่วคราว รวมการกู้คิวหลัง restart ยังไม่ได้ทดสอบ `docker compose build/up` บน Docker Engine

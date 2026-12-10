@@ -12,7 +12,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 
-FROM node:24-bookworm-slim AS runtime
+FROM node:24-bookworm-slim AS runtime-base
 ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=production-dependencies /app/node_modules ./node_modules
@@ -22,3 +22,8 @@ COPY deploy/docker-start.mjs ./deploy/docker-start.mjs
 USER node
 STOPSIGNAL SIGTERM
 CMD ["node", "deploy/docker-start.mjs"]
+
+FROM runtime-base AS console-migration
+COPY migrations-console ./migrations-console
+
+FROM runtime-base AS runtime

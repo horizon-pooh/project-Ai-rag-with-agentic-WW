@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import {execFile,execFileSync} from "node:child_process";
+import {execFile,execFileSync,spawn,type ChildProcess} from "node:child_process";
+import {once} from "node:events";
 import {randomBytes} from "node:crypto";
 import {copyFile,mkdir,mkdtemp,rm,writeFile,appendFile,readFile} from "node:fs/promises";
 import {createServer} from "node:net";
@@ -994,6 +995,92 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
             }
           }
         }
+      });
+      await t.test("mounted Console entrypoints keep credentials separate and recover queued work",async()=>{
+        const apiToken=randomBytes(32).toString("base64url"),cookieToken=randomBytes(32).toString("base64url");
+        const origin="http://127.0.0.1:3190";
+        const paths={
+          api:join(cwd,"console-api.json"),worker:join(cwd,"console-worker.json"),migration:join(cwd,"console-migration.json"),
+        };
+        const endpoint=(role:string,db:string)=>`postgresql://${role}@127.0.0.1:${port}/${db}`;
+        const file=(path:string,value:object)=>writeFile(path,JSON.stringify(value),{mode:0o600});
+        await Promise.all([
+          file(paths.api,{CONSOLE_ORIGIN:origin,CONSOLE_DATABASE_URL:endpoint("search_console_api","search_console"),
+            CONSOLE_DATABASE_PASSWORD:apiPass,SEARCH_DATABASE_URL:endpoint("search_api","supabase_db_product"),
+            SEARCH_DATABASE_PASSWORD:catalogPass,SEARCH_API_TOKEN:apiToken}),
+          file(paths.worker,{CONSOLE_WORKER_DATABASE_URL:endpoint("search_console_worker","search_console"),
+            CONSOLE_WORKER_DATABASE_PASSWORD:workerPass}),
+          file(paths.migration,{CONSOLE_MIGRATION_DATABASE_URL:endpoint("search_console_migrator","search_console"),
+            CONSOLE_MIGRATION_DATABASE_PASSWORD:migratorPass}),
+        ]);
+        await consoleAdmin.query(`INSERT INTO search_console.admin_sessions(token_hash,user_id)
+          SELECT $1,id FROM search_console.admin_users WHERE username='fixture-admin'`,[sessionHash(cookieToken)]);
+        const cleanEnv={PATH:process.env.PATH};
+        const script=(name:string,...args:string[])=>["--import",import.meta.resolve("tsx"),resolve(`src/scripts/${name}.ts`),...args];
+        const plan=await exec(process.execPath,script("migrate-console-database","plan"),{
+          cwd,env:{...cleanEnv,CONSOLE_MIGRATION_CONFIG_FILE:paths.migration},timeout:6_000,
+        });
+        assert.deepEqual(JSON.parse(plan.stdout).pending,[]);
+        await assert.rejects(exec(process.execPath,script("migrate-console-database","plan"),{
+          cwd,env:{...cleanEnv,CONSOLE_MIGRATION_CONFIG_FILE:paths.worker},timeout:6_000,
+        }),{code:1});
+        await assert.rejects(exec(process.execPath,script("run-console-worker"),{
+          cwd,env:{...cleanEnv,CONSOLE_WORKER_CONFIG_FILE:paths.api},timeout:6_000,
+        }),{code:1});
+
+        let api:ChildProcess|undefined,worker:ChildProcess|undefined,logs="";
+        function start(name:string,variable:string,path:string) {
+          const child=spawn(process.execPath,script(name),{cwd,env:{...cleanEnv,[variable]:path},stdio:["ignore","pipe","pipe"]});
+          child.stdout.on("data",chunk=>{logs+=String(chunk);});
+          child.stderr.on("data",chunk=>{logs+=String(chunk);});
+          return child;
+        }
+        async function stop(child:ChildProcess|undefined){
+          if(!child || child.exitCode!==null || child.signalCode!==null)return;
+          const exited=once(child,"exit",{signal:AbortSignal.timeout(7_000)});
+          child.kill("SIGTERM");
+          try {await exited;} catch(error){child.kill("SIGKILL");throw error;}
+        }
+        async function until(check:()=>Promise<boolean>){
+          const end=performance.now()+5_000;
+          do {
+            if(await check())return;
+            await delay(40);
+          } while(performance.now()<end);
+          assert.fail("Mounted Console entrypoint did not reach the expected state");
+        }
+        const call=(path:string,init?:RequestInit)=>fetch(origin+path,{...init,signal:AbortSignal.timeout(2_000)});
+        const ready=()=>until(async()=>call("/health").then(r=>r.ok,()=>false));
+        const headers={cookie:`search_console_dev=${cookieToken}`,"x-csrf-token":csrfToken(cookieToken),origin};
+        const jobs="/admin/api/v1/jobs";
+        const submit=async(key:string)=>{
+          const response=await call(jobs,{method:"POST",headers:{...headers,"content-type":"application/json","idempotency-key":key},
+            body:JSON.stringify({kind:"verification",scope:"products"})});
+          assert.equal(response.status,201);
+          return (await response.json()).job.id as string;
+        };
+        const state=async(id:string)=>(await (await call(`${jobs}/${id}`,{headers})).json()).job?.state;
+        try {
+          api=start("start-console-container","CONSOLE_API_CONFIG_FILE",paths.api);
+          await ready();
+          const id=await submit("mounted-worker-first");
+          assert.equal(await state(id),"queued");
+          worker=start("run-console-worker","CONSOLE_WORKER_CONFIG_FILE",paths.worker);
+          await until(async()=>await state(id)==="completed");
+          await stop(worker);
+          worker=undefined;
+          const second=await submit("mounted-worker-after-stop");
+          assert.equal(await state(second),"queued");
+          await stop(api);
+          api=start("start-console-container","CONSOLE_API_CONFIG_FILE",paths.api);
+          await ready();
+          assert.equal(await state(id),"completed");
+          assert.equal(await state(second),"queued");
+          worker=start("run-console-worker","CONSOLE_WORKER_CONFIG_FILE",paths.worker);
+          await until(async()=>await state(second)==="completed");
+          for(const secret of [apiToken,cookieToken,apiPass,workerPass,migratorPass,catalogPass])
+            assert.ok(!logs.includes(secret));
+        } finally {await Promise.all([stop(api),stop(worker)]);}
       });
     } finally {await runtime.close();}
   } finally {
