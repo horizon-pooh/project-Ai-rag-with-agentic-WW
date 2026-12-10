@@ -38,3 +38,47 @@ for(const options of [{limit:0},{limit:501},{k:0},{deadlineMs:0}])test("ปฏ�
 test("request เดียวกันที่สลับลำดับ key ยังเป็น duplicate",()=>{const s=suite();s.cases[0]!.request={query:"ทีวี",limit:5};s.cases.push({...good(),id:"B",request:{limit:5,query:"ทีวี"}});assert.throws(()=>parseEvaluationSuite(s));});
 
 test("filter ของอีกหมวดหรือ operator คนละตัวไม่นับว่าจับคู่ถูก",()=>{const c=good(),f=response.applied_filters[0];c.expected.applied=[{path:f.path,resolved_id:f.resolved_id,value:f.value,unit:f.unit,category_id:"AP9999"}];assert.equal(scoreCase(c,response).filter_correct,0);c.expected.applied[0]!.category_id=f.category_id;c.expected.applied[0]!.op=f.op==="eq"?"gte":"eq";assert.equal(scoreCase(c,response).filter_correct,0);});
+
+test("category suggestion coverage only counts the labelled path and keeps failed cases in its denominator",async()=>{
+ const data=suite(),first=data.cases[0]!;
+ first.expected={status:"needs_clarification",category_suggestions:{path:"/filters/category_query",relevant_ids:["TV0108"]}};
+ data.cases.push({...first,id:"B",split:"holdout",request:{query:"OLED"}});
+ const clarification={version:"1",request_id:"request",status:"needs_clarification",clarifications:[
+  {path:"/filters/specs/0",reason:"unknown_attribute",candidates:[{id:"TV0108",label:"Wrong path"}]},
+  {path:"/filters/category_query",reason:"category_semantic_incomplete",candidates:[]},
+ ]};
+ const result=await evaluateSuite(data,{keyword:async()=>clarification,category:async input=>{
+  if(input.query==="OLED")throw new Error("Unavailable");
+  return {...clarification,clarifications:[...clarification.clarifications,
+   {path:"/filters/category_query",reason:"semantic_candidates_require_confirmation",candidates:[{id:"TV0108",label:"OLED"}]},
+  ]};
+ }});
+ assert.equal(result.runs.keyword!.summary.category_resolution.semantic_unavailable,2);
+ assert.equal(result.runs.keyword!.summary.category_resolution.suggestions.hit_cases,0);
+ const category=result.runs.category!;
+ assert.equal(category.summary.category_resolution.semantic_suggestions,1);
+ assert.equal(category.summary.category_resolution.suggestions.mean_recall_at_k,0.5);
+ assert.equal(category.by_split_and_tag.holdout?.test?.category_resolution.suggestions.labelled_cases,1);
+ assert.equal(category.summary.semantic_used,0);
+});
+
+test("hybrid ranking excludes fallback and scope changes even when all engines returned results",async()=>{
+ const data=suite(),first=data.cases[0]!;
+ const grades=Object.fromEntries(response.results.map((r:any)=>[r.product.article_id,1]));
+ first.expected.ranking={complete:true,grades};
+ data.cases.push({...first,id:"B",split:"holdout",request:{query:"OLED"}});
+ const result=await evaluateSuite(data,{keyword:async()=>response,
+  hybrid:async input=>input.query==="OLED"?response:{...response,semantic_available:true,resolved_categories:["AP0101"]},
+  category:async()=>response,
+ });
+ assert.equal(result.comparison.paired_cases,2);
+ assert.equal(result.comparison.hybrid_ranked_pairs,0);
+ assert.equal(result.comparison.scope_mismatch_pairs,1);
+ assert.equal(result.comparison.mean_ndcg_delta,null);
+});
+
+test("selecting an empty holdout split is not reported as a complete run",async()=>{
+ const result=await evaluateSuite(suite(),{keyword:async()=>response},{split:"holdout"});
+ assert.equal(result.selected_cases,0);
+ assert.equal(result.complete,false);
+});

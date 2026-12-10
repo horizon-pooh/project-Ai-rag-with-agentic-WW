@@ -1,0 +1,81 @@
+{
+  "version": 1,
+  "id": "category-intent-fixture-v1",
+  "target": "fixture",
+  "corpus_id": "catalog-evaluation-fixture-v1",
+  "label_source": "Synthetic shopping prompts; expected IDs were specified against the fixture category taxonomy before execution.",
+  "reviewed_by": "fixture-specification",
+  "forbidden_articles": [],
+  "cases": [
+    {
+      "id": "CAT01",
+      "tags": ["thai", "exact-label"],
+      "split": "development",
+      "request": {"version": "1", "filters": {"category_query": "ทีวี OLED"}},
+      "expected": {"status": "ok", "category_ids": ["TV0108"]}
+    },
+    {
+      "id": "CAT02",
+      "tags": ["english", "use-case", "suggestions"],
+      "split": "development",
+      "request": {"version": "1", "filters": {"category_query": "OLED TV for movies"}},
+      "expected": {"status": "needs_clarification", "category_suggestions": {"path": "/filters/category_query", "relevant_ids": ["TV0108"]}}
+    },
+    {
+      "id": "CAT03",
+      "tags": ["thai", "use-case", "suggestions"],
+      "split": "development",
+      "request": {"version": "1", "filters": {"category_query": "ทีวี OLED สำหรับดูหนัง"}},
+      "expected": {"status": "needs_clarification", "category_suggestions": {"path": "/filters/category_query", "relevant_ids": ["TV0108"]}}
+    },
+    {
+      "id": "CAT04",
+      "tags": ["english", "scope", "alternatives"],
+      "split": "development",
+      "request": {"version": "1", "filters": {"category_query": "OLED or QLED"}},
+      "expected": {"status": "ok", "category_ids": ["TV0108", "TV0109"]}
+    },
+    {
+      "id": "CAT05",
+      "tags": ["thai", "scope", "ambiguity"],
+      "split": "development",
+      "request": {"version": "1", "filters": {"category_query": "จอพิเศษ"}},
+      "expected": {"status": "needs_clarification"}
+    },
+    {
+      "id": "CAT06",
+      "tags": ["thai", "use-case", "suggestions"],
+      "split": "holdout",
+      "request": {"version": "1", "filters": {"category_query": "ขาแขวนทีวี สำหรับห้องนั่งเล่น"}},
+      "expected": {"status": "needs_clarification", "category_suggestions": {"path": "/filters/category_query", "relevant_ids": ["TV0201"]}}
+    },
+    {
+      "id": "CAT07",
+      "tags": ["thai", "scope", "no-products"],
+      "split": "holdout",
+      "request": {"version": "1", "filters": {"category_query": "อุปกรณ์เสริมทีวี"}},
+      "expected": {"status": "no_matches", "category_ids": ["TV0201", "TV0202"]}
+    },
+    {
+      "id": "CAT08",
+      "tags": ["thai", "use-case", "suggestions"],
+      "split": "holdout",
+      "request": {"version": "1", "filters": {"category_query": "เครื่องอบผ้า สำหรับคอนโด"}},
+      "expected": {"status": "needs_clarification", "category_suggestions": {"path": "/filters/category_query", "relevant_ids": ["AP0102"]}}
+    },
+    {
+      "id": "CAT09",
+      "tags": ["scope", "unknown-id"],
+      "split": "holdout",
+      "request": {"version": "1", "filters": {"category_ids": ["ZX9999"]}},
+      "expected": {"status": "needs_clarification", "category_ids": []}
+    },
+    {
+      "id": "CAT10",
+      "tags": ["thai", "scope", "alternatives", "ambiguity"],
+      "split": "holdout",
+      "request": {"version": "1", "filters": {"category_query": "เครื่องอบผ้า | xyzzyxnomatch"}},
+      "expected": {"status": "needs_clarification"}
+    }
+  ]
+}
