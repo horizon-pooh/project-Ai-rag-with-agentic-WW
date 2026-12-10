@@ -19,7 +19,7 @@ try {
  const price=rawPrice===undefined?{}:{price:{max:Number(rawPrice),currency:"THB"}};
  const parsed=parseToolSearchRequest({version:"1",query:flags["--query"]??"",semantic_query:flags["--semantic-query"],filters:{category_ids:[flags["--category-id"]],...price},limit:5});
  if(!parsed.valid)throw new Error("Invalid check request");
- const env={...parse(await readFile(".env","utf8")),...parse(await readFile(".env.embedding.local","utf8")),...parse(await readFile(".env.product-hybrid.local","utf8"))};
+ const env=parse(await readFile(".env","utf8"));
  const config=readProductHybridConfig(env),dbconfig=readDatabaseConfig(env);if(!config || !dbconfig)throw new Error("Enable hybrid and PostgreSQL");
  database=createSearchDatabase(dbconfig);await database.check();const engine=createProductHybridEngine(config);
  const client=await database.pool.connect();let state;

@@ -8,10 +8,10 @@ import {databaseErrorCode} from "../database/postgres.js";
 
 let client:Client|undefined;
 try {
- const values=parse(await readFile(".env.migration.local","utf8"));const url=new URL(values.MIGRATION_DATABASE_URL??"");
+ const values=parse(await readFile(".env","utf8"));const url=new URL(values.MIGRATION_DATABASE_URL??"");
  if(!["postgresql:","postgres:"].includes(url.protocol) || !["127.0.0.1","localhost","[::1]"].includes(url.hostname) || url.username!=="antonius" ||
   url.pathname!=="/supabase_db_product" || url.password || url.search || url.hash || !values.MIGRATION_DATABASE_PASSWORD)throw new Error("Invalid owner configuration");
- const profile=readEmbeddingConfiguration(parse(await readFile(".env.embedding.local","utf8"))).profile;
+ const profile=readEmbeddingConfiguration(values).profile;
  client=new Client({host:url.hostname==="[::1]"?"::1":url.hostname,port:Number(url.port||5432),user:"antonius",database:"supabase_db_product",password:values.MIGRATION_DATABASE_PASSWORD,
   connectionTimeoutMillis:5000,statement_timeout:15000,application_name:"embedding-storage-audit",options:"-c search_path=pg_catalog"});
  await client.connect();await client.query("BEGIN READ ONLY");

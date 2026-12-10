@@ -13,15 +13,14 @@
 
 ## เปิดใช้
 
-เก็บ profile เดิมใน `.env.embedding.local` และคัดลอกค่าฟีเจอร์แยก:
+เก็บ profile เดิมใน `.env` และตั้ง `SEARCH_CATEGORY_SEMANTIC_ENABLED=true`:
 
 ```bash
-cp -n .env.category-semantic.example .env.category-semantic.local
 npm run db:check-category-semantic -- --query "ทีวี OLED สำหรับดูหนัง"
 npm run dev:semantic
 ```
 
-ต้องติดตั้ง migration `0008` ก่อน เปิดโมเดลและรอ health พร้อมก่อน Node บน Mac ต้องมี tunnel ทั้งฐานและโมเดล `npm run dev` ปกติไม่โหลดไฟล์ฟีเจอร์เสริมให้เอง
+ต้องติดตั้ง migration `0008` ก่อน เปิดโมเดลและรอ health พร้อมก่อน Node บน Mac ต้องมี tunnel ทั้งฐานและโมเดล `dev:semantic` อ่าน `.env` และปิด product hybrid สำหรับโปรเซสนี้
 
 ## การเลือกหมวด
 

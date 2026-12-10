@@ -33,7 +33,7 @@ REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 
 รันจาก `Search-System/` ด้วย dependencies สำหรับพัฒนา (`npm ci` รวม dev dependencies) ไม่รันจาก container runtime ของ API:
 
-1. สร้าง `.env.console-migration.local` จาก [ตัวอย่าง](../.env.console-migration.example) ตั้ง `chmod 600` แล้วใส่ข้อมูลเฉพาะบัญชี migration ไม่ใช้ `.env` ของ API หรือ `.env.migration.local` ของ catalog
+1. กรอก `CONSOLE_MIGRATION_DATABASE_URL` และ `CONSOLE_MIGRATION_DATABASE_PASSWORD` ใน `.env` ตาม [แม่แบบ](../.env.example) ตั้ง `chmod 600` และใช้บัญชี `search_console_migrator`
 2. ใช้ PostgreSQL ผ่าน loopback หรือ SSH tunnel รหัสผ่านอยู่ในตัวแปรแยก ไม่ฝังใน URL
 3. ตรวจแผน อ่านผล แล้วค่อย apply:
 
@@ -49,7 +49,7 @@ REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 
 ## เตรียม config ฝั่ง runtime
 
-[`.env.console.example`](../.env.console.example) แสดงตัวแปรของ runtime เท่านั้น ค่าเริ่มต้น `CONSOLE_DATABASE_ENABLED=false` เมื่อเปิด ระบบจะตรวจ identity ก่อนใช้ connection ทำงาน และตรวจ schema ใน readiness โปรเซสเริ่มได้แม้ฐาน Console ยังไม่พร้อม และปิด pool ของ Console แยกจาก pool สินค้า ดู [ขั้นตอน bootstrap และเปิด API](console-auth.md)
+[`.env.example`](../.env.example) แสดงตัวแปรของทุก role แยกเป็นส่วน ค่าเริ่มต้น `CONSOLE_DATABASE_ENABLED=false` เมื่อเปิด ระบบจะตรวจ identity ก่อนใช้ connection ทำงาน และตรวจ schema ใน readiness โปรเซสเริ่มได้แม้ฐาน Console ยังไม่พร้อม และปิด pool ของ Console แยกจาก pool สินค้า ดู [ขั้นตอน bootstrap และเปิด API](console-auth.md)
 
 ## ทดสอบโดยไม่ใช้เซิร์ฟเวอร์จริง
 

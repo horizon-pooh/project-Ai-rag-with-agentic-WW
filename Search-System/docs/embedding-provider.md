@@ -30,7 +30,7 @@ curl --fail --max-time 5 http://127.0.0.1:18081/health
 npm run embedding:check -- --live
 ```
 
-ใช้ `.env.embedding.local` ส่วนตัว URL `http://127.0.0.1:18081/v1` สำหรับ Mac ส่วน API บน Ubuntu ยังคงใช้ `http://127.0.0.1:8081/v1` หากเปิด optional model API key ให้ตรวจด้วย embedding:check ซึ่งอ่าน key ส่วนตัว ไม่ใส่ key ตรง command line หรือพิมพ์ config ลง log
+ใน `.env` ตั้ง URL `http://127.0.0.1:18081/v1` สำหรับ Mac ส่วน API บน Ubuntu ใช้ `http://127.0.0.1:8081/v1` หากเปิด optional model API key ให้ตรวจด้วย `embedding:check` ซึ่งอ่าน key จากไฟล์เดียวกันโดยไม่พิมพ์ config ลง log
 
 ## การตรวจคำขอและ model identity
 

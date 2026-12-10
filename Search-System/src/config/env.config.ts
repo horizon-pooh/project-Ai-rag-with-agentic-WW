@@ -1,5 +1,10 @@
-import "dotenv/config";
+import { config, populate } from "dotenv";
 import { readDataSource } from "./database.config.js";
+
+const local = config({ path: ".env", processEnv: {}, quiet: true }).parsed ?? {};
+const runtime = Object.fromEntries(Object.entries(local).filter(([key]) =>
+  !/^(?:MIGRATION_|CONSOLE_MIGRATION_|CONSOLE_WORKER_|EMBEDDING_WORKER_|SEARCH_PEER_)/.test(key)));
+populate(process.env, runtime);
 
 const parsePort = (value: string | undefined): number => {
   const port = Number(value ?? 3000);

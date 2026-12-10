@@ -28,6 +28,12 @@ const keys={
 } as const;
 type Role=keyof typeof keys;
 
+export function createConsoleContainerConfiguration(source:Record<string,string>,role:Role) {
+  const values=Object.fromEntries(keys[role].flatMap(key=>source[key]===undefined?[]:[[key,source[key]]]));
+  validateConsoleContainerEnvironment(values,role);
+  return values;
+}
+
 export function validateConsoleContainerEnvironment(raw:unknown,role:Role):Record<string,string> {
   if(!raw || typeof raw!=="object" || Array.isArray(raw))throw new Error("Invalid Console container configuration");
   const allowed:readonly string[]=keys[role];
@@ -67,7 +73,7 @@ export async function loadConsoleContainerEnvironment(path:string,role:Role) {
 
 export async function loadConsoleMigrationEnvironment() {
   const mounted=process.env.CONSOLE_MIGRATION_CONFIG_FILE;
-  return mounted?loadConsoleContainerEnvironment(mounted,"migration"):parse(await readFile(".env.console-migration.local","utf8"));
+  return mounted?loadConsoleContainerEnvironment(mounted,"migration"):parse(await readFile(".env","utf8"));
 }
 
 export function applyConsoleContainerApiEnvironment(values:Record<string,string>,target:NodeJS.ProcessEnv=process.env) {

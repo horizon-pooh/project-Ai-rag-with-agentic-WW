@@ -101,7 +101,7 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
       await t.test("CLI uses only the private Console migration file; up is idempotent",async()=>{
         await mkdir(join(cwd,"migrations-console"),{recursive:true});
         for(const name of migrationNames)await copyFile(join(directory,`${name}.sql`),join(cwd,"migrations-console",`${name}.sql`));
-        await writeFile(join(cwd,".env.console-migration.local"),
+        await writeFile(join(cwd,".env"),
           Object.entries(vars).map(([k,v])=>`${k}=${v}`).join("\n")+"\n",{mode:0o600});
         const cli=resolve("src/scripts/migrate-console-database.ts");
         const run=async(action:string)=>{

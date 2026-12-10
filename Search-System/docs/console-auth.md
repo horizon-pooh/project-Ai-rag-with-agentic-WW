@@ -5,7 +5,7 @@ Console ใช้ session cookie แยกจาก Bearer token ของ Publi
 ## เปิดสำหรับการพัฒนา
 
 1. ใช้ [ฐาน Console แยก](console-database.md) รัน `npm run console:db:migrate:plan` แล้วตรวจแผนก่อน `npm run console:db:migrate:up` ต้องมี `0002_admin_auth`
-2. สร้างบัญชีแรกด้วย migration credentials จาก `.env.console-migration.local` เท่านั้น ตัวอย่างคำสั่งใน Bash:
+2. สร้างบัญชีแรกด้วยค่า `CONSOLE_MIGRATION_DATABASE_*` ใน `.env` ตัวอย่างคำสั่งใน Bash:
 
    ```bash
    read -r -s -p 'Initial admin password: ' console_password
@@ -15,10 +15,10 @@ Console ใช้ session cookie แยกจาก Bearer token ของ Publi
    ```
 
    Username ใช้ตัวเล็ก `a–z`, `0–9`, `_`, `.` หรือ `-` ยาว 3–64 ตัวและเริ่มด้วยตัวอักษรหรือตัวเลข รหัสผ่านยาว 16–128 ตัวอักษร ใช้ stdin ไม่ส่งใน argument หรือ environment CLI ไม่พิมพ์รหัสและจะไม่เขียนทับบัญชีเดิม
-3. เตรียม `.env.console.local` จาก [ตัวอย่าง runtime](../.env.console.example) ใช้บัญชี `search_console_api` ตั้ง `CONSOLE_DATABASE_ENABLED=true` และ `CONSOLE_ORIGIN` ให้ตรง origin ของ browser **ไม่มี trailing slash** แล้วรันจาก `Search-System/`:
+3. ใน `.env` ตาม [แม่แบบ](../.env.example) ตั้งค่า runtime เป็นบัญชี `search_console_api` เปิด `CONSOLE_DATABASE_ENABLED=true` และให้ `CONSOLE_ORIGIN` ตรง origin ของ browser **ไม่มี trailing slash** แล้วรันจาก `Search-System/`:
 
    ```bash
-   node --env-file=.env.console.local --import tsx src/server.ts
+   node --import tsx src/server.ts
    ```
 
 HTTPS เป็นข้อกำหนดสำหรับ production; HTTP ใช้ได้เฉพาะ dev ที่ทั้ง origin และ binding เป็น loopback เท่านั้น ถ้าฐาน Console ใช้ไม่ได้หรือ migration ยังไม่ครบ โปรเซสยังเริ่มได้ แต่ login/session ตอบ `503` เมื่อไม่สามารถยืนยันกับฐาน ดูการ mount ไฟล์แยกตาม role ใน [Compose สำหรับ Console ในเครื่อง](console-compose-local.md)

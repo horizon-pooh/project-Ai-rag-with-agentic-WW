@@ -8,7 +8,7 @@
 
 - `search_api` อยู่ในกลุ่ม `catalog_search_reader` อ่านสินค้าที่เผยแพร่ ไม่มีสิทธิ์แก้ข้อมูล
 - `embedding_worker` ใช้สร้างเวกเตอร์ตามสิทธิ์ที่กำหนด
-- `antonius` เป็นเจ้าของตาราง ใช้รัน migration ผ่าน `.env.migration.local` และไม่มีสิทธิ์สร้าง role
+- `antonius` เป็นเจ้าของตาราง ใช้รัน migration ผ่านค่า `MIGRATION_DATABASE_*` ใน `.env` และไม่มีสิทธิ์สร้าง role
 - งานสร้าง role ใช้ผู้ดูแล PostgreSQL แยกจากบัญชีข้างต้น
 
 RLS จำกัดสินค้าและข้อมูลประกอบให้เห็นเฉพาะ `published` สินค้า draft ไม่ถูกเปิดเพื่อให้การทดสอบผ่าน

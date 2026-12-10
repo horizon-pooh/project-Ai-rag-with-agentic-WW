@@ -14,38 +14,17 @@
 
 เตรียม `search_console` และ role ตาม [คู่มือฐาน Console](console-database.md) พร้อมแค็ตตาล็อกทดสอบ `supabase_db_product` ที่ติดตั้ง Search schema เดิม ใช้ฐานและพอร์ตของเครื่องทดสอบแยกจากงานจริง ตัวอย่างใช้ `55450` เปลี่ยนเป็นพอร์ตทดสอบของคุณ
 
-เก็บ JSON สามไฟล์ไว้นอก repo ใน directory สิทธิ์ `700` แต่ละไฟล์ให้สิทธิ์ `600` และเจ้าของ UID/GID เดียวกับที่ Compose ใช้ ตัวอย่าง `api.json`:
+ตั้งค่าของ API, worker และ migration ใน `.env` ไฟล์เดียวตาม [แม่แบบ](../.env.example) ใช้ `CONSOLE_ORIGIN=http://127.0.0.1:3190` หรือ `https://localhost:3443` ถ้าใช้ Caddy จากนั้นสร้าง JSON สำหรับ mount จากไฟล์ต้นทาง จาก `Search-System/`:
 
-```json
-{
-  "CONSOLE_ORIGIN": "http://127.0.0.1:3190",
-  "CONSOLE_DATABASE_URL": "postgresql://search_console_api@127.0.0.1:55450/search_console",
-  "CONSOLE_DATABASE_PASSWORD": "<console-api-password>",
-  "SEARCH_DATABASE_URL": "postgresql://search_api@127.0.0.1:55450/supabase_db_product",
-  "SEARCH_DATABASE_PASSWORD": "<catalog-reader-password>",
-  "SEARCH_API_TOKEN": "<base64url-token-43-128-characters>"
-}
+```bash
+npm run server:configure -- --console api --output-dir "$HOME/search-console-local"
+npm run server:configure -- --console worker --output-dir "$HOME/search-console-local"
+npm run server:configure -- --console migration --output-dir "$HOME/search-console-local"
 ```
 
-`worker.json`:
+ถ้าไฟล์ต้นทางไม่ได้อยู่ใน release ให้เพิ่ม `--env-file /path/to/.env` ในแต่ละคำสั่ง ไฟล์ JSON สร้างใหม่ด้วยสิทธิ์ `600` และมีเฉพาะค่าที่ role นั้นใช้ หากเปลี่ยนค่าให้สร้าง JSON ใน directory ใหม่และเปลี่ยนพาธ mount แล้ว recreate ตามขั้นตอนด้านล่าง
 
-```json
-{
-  "CONSOLE_WORKER_DATABASE_URL": "postgresql://search_console_worker@127.0.0.1:55450/search_console",
-  "CONSOLE_WORKER_DATABASE_PASSWORD": "<worker-password>"
-}
-```
-
-`migration.json`:
-
-```json
-{
-  "CONSOLE_MIGRATION_DATABASE_URL": "postgresql://search_console_migrator@127.0.0.1:55450/search_console",
-  "CONSOLE_MIGRATION_DATABASE_PASSWORD": "<migrator-password>"
-}
-```
-
-อย่าใส่ password ใน URL หรือ Compose variables ตัว mount เป็นแบบอ่านอย่างเดียวและปฏิเสธไฟล์ของ role อื่น ถ้าต้องการ Embedding worker ให้เพิ่ม `CONSOLE_EMBEDDING_ENABLED: "true"`, ตัวแปรของ embedding profile และ `EMBEDDING_WORKER_DATABASE_URL`/`EMBEDDING_WORKER_DATABASE_PASSWORD` ตาม [คู่มืองาน Console](console-jobs.md) ใน `worker.json` เท่านั้น โปรไฟล์โมเดลที่ API ต้องใช้สำหรับค้นหาตั้งใน `api.json` แยกต่างหาก
+อย่าใส่ password ใน URL หรือ Compose variables ตัว mount เป็นแบบอ่านอย่างเดียวและปฏิเสธไฟล์ของ role อื่น ถ้าต้องการ Embedding worker ให้ตั้ง `CONSOLE_EMBEDDING_ENABLED=true`, profile และค่า `EMBEDDING_WORKER_DATABASE_*` ใน `.env` ตาม [คู่มืองาน Console](console-jobs.md) ก่อนสร้าง JSON
 
 ## 2. Build และลง Console migration
 
@@ -102,7 +81,7 @@ dc ps
 ## HTTPS เฉพาะเครื่อง
 
 1. เตรียม certificate สำหรับ `localhost` ที่ browser ของเครื่องทดสอบเชื่อถือ และเก็บ private key ไว้นอก repo
-2. ตั้ง `CONSOLE_ORIGIN` ใน `api.json` เป็น `https://localhost:3443` แล้วสั่ง `dc up -d --no-build --force-recreate api` พอร์ต Fastify ยังคงเป็น `127.0.0.1:3190`
+2. ตั้ง `CONSOLE_ORIGIN=https://localhost:3443` ใน `.env` สร้าง `api.json` ที่พาธใหม่ แล้วตั้ง `CONSOLE_LOCAL_API_CONFIG` ให้ตรงกับพาธนั้นก่อน `dc up -d --no-build --force-recreate api` พอร์ต Fastify ยังคงเป็น `127.0.0.1:3190`
 3. เปิด Caddy บนเครื่องทดสอบจากโฟลเดอร์ `Search-System`:
 
    ```bash

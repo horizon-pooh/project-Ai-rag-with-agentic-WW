@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {catalogHref,catalogLocation,productsInCategory} from "../src/catalog-location.ts";
-import {createConsoleCatalogApi} from "../src/console-catalog-api.ts";
-import {consoleReturnPath} from "../src/return-path.ts";
+import {catalogHref,catalogLocation,productsInCategory} from "../src/features/catalog/catalog-location.ts";
+import {createConsoleCatalogApi} from "../src/features/catalog/console-catalog-api.ts";
+import {consoleReturnPath} from "../src/app/return-path.ts";
 
 const signal=new AbortController().signal;
 const ok=(fields:object)=>Response.json({version:"1",request_id:"fixture",status:"ok",...fields});

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import {setImmediate as tick} from "node:timers/promises";
 import {test} from "node:test";
-import {observeResource,type ApiResource} from "../src/api-resource.ts";
-import {isLocale,translate} from "../src/i18n.ts";
-import {CONSOLE_BASE,navigation,pages} from "../src/navigation.ts";
+import {observeResource,type ApiResource} from "../src/shared/api-resource.ts";
+import {isLocale,translate} from "../src/shared/i18n.ts";
+import {CONSOLE_BASE,navigation,pages} from "../src/app/navigation.ts";
 
 test("the eight stable navigation routes are grouped and translated",()=>{
   assert.equal(CONSOLE_BASE,"/console");

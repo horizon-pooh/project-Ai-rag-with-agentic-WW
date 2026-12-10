@@ -10,7 +10,7 @@
 ssh -t antonius@100.116.20.59 'sha256sum ~/ai/models/Qwen3-Embedding-0.6B-Q8_0.gguf'
 ```
 
-ใส่ค่า 64 ตัวแรกใน `EMBEDDING_ARTIFACT_SHA256` ของ `.env.embedding.local` ไฟล์ที่ตรวจต้องเป็นไฟล์เดียวกับที่โมเดลโหลด HTTP ไม่ได้รับรอง checksum ของไฟล์ให้เอง
+ใส่ค่า 64 ตัวแรกใน `EMBEDDING_ARTIFACT_SHA256` ของ `.env` ไฟล์ที่ตรวจต้องเป็นไฟล์เดียวกับที่โมเดลโหลด HTTP ไม่ได้รับรอง checksum ของไฟล์ให้เอง
 
 ## ลงทะเบียนและทดลอง
 
@@ -30,7 +30,7 @@ npm run embedding:backfill -- --kind product --model-id EM0001 --limit 20
 npm run embedding:backfill -- --kind product --model-id EM0001 --limit 3 --max-tokens 10000 --max-seconds 120 --write
 ```
 
-เปลี่ยน `--kind` เป็น `category` สำหรับหมวด ใช้บัญชี worker จาก `.env.embedding-worker.local` ไม่ใช้ owner สร้างเวกเตอร์
+เปลี่ยน `--kind` เป็น `category` สำหรับหมวด ใช้บัญชี `EMBEDDING_WORKER_DATABASE_*` จาก `.env` ไม่ใช้ owner สร้างเวกเตอร์
 
 ## ขอบเขตและการทำต่อ
 

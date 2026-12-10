@@ -1,6 +1,6 @@
 import {readFile} from "node:fs/promises";
 import {parse} from "dotenv";
-import {backfillArguments,loadBackfillProfile} from "../embeddings/backfill.cli.js";
+import {backfillArguments,readBackfillProfile} from "../embeddings/backfill.cli.js";
 import {embeddingConfigurationHash} from "../config/embedding.config.js";
 import {readEmbeddingWorkerConfig} from "../config/embedding-worker.config.js";
 import {createEmbeddingWorkerDatabase} from "../database/embedding-worker.js";
@@ -13,8 +13,10 @@ let database:ReturnType<typeof createEmbeddingWorkerDatabase>|undefined;
 const controller=new AbortController(),cancel=()=>controller.abort();
 process.once("SIGINT",cancel);process.once("SIGTERM",cancel);
 try {
- const args=backfillArguments(process.argv.slice(2)),c=await loadBackfillProfile();
- database=createEmbeddingWorkerDatabase(readEmbeddingWorkerConfig(parse(await readFile(".env.embedding-worker.local","utf8"))));
+ const args=backfillArguments(process.argv.slice(2));
+ const values=parse(await readFile(".env","utf8"));
+ const c=readBackfillProfile(values);
+ database=createEmbeddingWorkerDatabase(readEmbeddingWorkerConfig(values));
  await database.check();
  const report=await runEmbeddingBackfill({repo:new EmbeddingBackfillRepository(database.pool),provider:createLlamaEmbeddingProvider({...c,bounds:{...c.bounds,maxAttempts:1}}),profile:c.profile,
   configurationHash:embeddingConfigurationHash(c.profile),artifactSha256:c.sha,...args,signal:controller.signal});

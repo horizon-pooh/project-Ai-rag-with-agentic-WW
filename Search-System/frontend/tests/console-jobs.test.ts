@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {availableJobAction,createConsoleJobsApi,JobActionError,reviewedWrite,type EmbeddingSubmission} from "../src/console-jobs-api.ts";
-import {ConsoleAuthError} from "../src/console-auth-api.ts";
-import {transformationHref,transformationLocation} from "../src/transformation-location.ts";
-import {consoleReturnPath} from "../src/return-path.ts";
+import {availableJobAction,createConsoleJobsApi,JobActionError,reviewedWrite,type EmbeddingSubmission} from "../src/features/transformation/console-jobs-api.ts";
+import {ConsoleAuthError} from "../src/features/auth/console-auth-api.ts";
+import {transformationHref,transformationLocation} from "../src/features/transformation/transformation-location.ts";
+import {consoleReturnPath} from "../src/app/return-path.ts";
 
 const id="ed4a98af-873f-45a2-b362-d6e1362ae211";
 const requestId="cd4a98af-873f-45a2-b362-d6e1362ae211";

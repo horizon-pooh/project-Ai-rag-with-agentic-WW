@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {createConsolePlaygroundApi,draftError} from "../src/console-playground-api.ts";
+import {createConsolePlaygroundApi,draftError} from "../src/features/search/console-playground-api.ts";
 
 const signal=new AbortController().signal;
 const id="efc0f460-9eab-40cc-b272-da3d1a0245dc";

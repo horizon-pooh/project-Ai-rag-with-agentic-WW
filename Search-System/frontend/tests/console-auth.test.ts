@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {createConsoleAuthApi} from "../src/console-auth-api.ts";
-import {consoleReturnPath} from "../src/return-path.ts";
+import {createConsoleAuthApi} from "../src/features/auth/console-auth-api.ts";
+import {consoleReturnPath} from "../src/app/return-path.ts";
 
 const session={
   version:"1",request_id:"fixture-request",status:"ok",

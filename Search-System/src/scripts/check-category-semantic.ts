@@ -8,7 +8,7 @@ import {resolveCategoryFilters} from "../services/category-selector.service.js";
 let database:ReturnType<typeof createSearchDatabase>|undefined;
 try {
  const args=process.argv.slice(2);if(args.length!==2 || args[0]!=="--query" || !args[1]?.trim() || [...args[1]].length>200)throw new Error("Require --query and a bounded phrase");
- const env={...parse(await readFile(".env","utf8")),...parse(await readFile(".env.embedding.local","utf8")),...parse(await readFile(".env.category-semantic.local","utf8"))};
+ const env=parse(await readFile(".env","utf8"));
  const config=readCategorySemanticConfig(env),dbconfig=readDatabaseConfig(env);if(!config || !dbconfig)throw new Error("Enable private semantic/DB configuration");
  database=createSearchDatabase(dbconfig);await database.check();const engine=createCategorySemanticEngine(config);
  const snapshot=async<T>(action:(db:import("pg").PoolClient)=>Promise<T>)=>{

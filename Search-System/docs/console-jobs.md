@@ -53,11 +53,11 @@ CONSOLE_WORKER_DATABASE_PASSWORD=
 จาก `Search-System/`:
 
 ```bash
-node --env-file=.env.console-worker.local --import tsx src/scripts/run-console-worker.ts
+npm run console:worker
 # หรือ npm run console:worker เมื่อโหลดตัวแปรจาก environment ไว้แล้ว
 ```
 
-ถ้าจะให้ worker รับ `embedding` ให้เพิ่ม `CONSOLE_EMBEDDING_ENABLED=true` ใน `.env.console-worker.local` แล้วเตรียม `.env.embedding.local` และ `.env.embedding-worker.local` ตามการตั้งค่า backfill เดิม ใช้บัญชี `embedding_worker` สำหรับฐานสินค้า และบัญชี `search_console_worker` สำหรับคิว หากไม่มี worker ที่เปิด Embedding งานชนิดนี้จะคงอยู่ในสถานะ `queued`
+ถ้าจะให้ worker รับ `embedding` ให้ตั้ง `CONSOLE_EMBEDDING_ENABLED=true` พร้อม profile และค่าฐาน worker ทั้งสองชุดใน `.env` ใช้บัญชี `embedding_worker` สำหรับฐานสินค้า และ `search_console_worker` สำหรับคิว หากไม่มี worker ที่เปิด Embedding งานชนิดนี้จะคงอยู่ในสถานะ `queued`
 
 ทดสอบการส่งซ้ำ การชน scope การหยุดระหว่างทำงาน และ resume จาก checkpoint ด้วย `CONSOLE_DB_TEST_NATIVE=1 node --import tsx --test tests/console-database-native.test.ts` ซึ่งใช้ cluster ชั่วคราว
 

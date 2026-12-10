@@ -4,11 +4,11 @@
 
 ## รันแบบ local
 
-ใช้ฐาน `search_console` **ทดสอบ** ตาม [คู่มือ Console Auth](../docs/console-auth.md) รัน migration และสร้างบัญชีแอดมิน แล้วตั้ง `.env.console.local` ให้เปิด Console และใช้ `CONSOLE_ORIGIN=http://127.0.0.1:5173` (ไม่มี `/` ต่อท้าย) จาก `Search-System/` รัน Backend โดยปิดการเชื่อมฐานสินค้า:
+ใช้ฐาน `search_console` **ทดสอบ** ตาม [คู่มือ Console Auth](../docs/console-auth.md) รัน migration และสร้างบัญชีแอดมิน แล้วตั้ง `CONSOLE_DATABASE_ENABLED=true` และ `CONSOLE_ORIGIN=http://127.0.0.1:5173` (ไม่มี `/` ต่อท้าย) ใน `.env` ของ `Search-System/` จากนั้นรัน Backend โดยปิดการเชื่อมฐานสินค้า:
 
 ```bash
 HOST=127.0.0.1 PORT=3000 DATA_SOURCE=mock SEARCH_API_ENABLED=false \
-  node --env-file=.env.console.local --import tsx src/server.ts
+  node --import tsx src/server.ts
 ```
 
 จาก `Search-System/` เปิดอีก terminal สำหรับ frontend:
@@ -20,6 +20,15 @@ npm run dev
 ```
 
 เปิด `http://127.0.0.1:5173/console/` โดยใช้ `127.0.0.1` ให้ตรงกับ origin Vite จะส่งเฉพาะ `/admin/api/v1` ไป Backend local ที่พอร์ต 3000 ตั้งค่า backend จากไฟล์ส่วนตัวเท่านั้น ไม่ส่ง credentials เข้า Vite และไม่ต้องเปิดเซิร์ฟเวอร์จริง หาก Backend ยังไม่พร้อม หน้า Console จะไม่เปิดเมนูและจะแสดงปุ่ม **ตรวจอีกครั้ง**
+
+## โครงสร้าง `src/`
+
+| ตำแหน่ง | หน้าที่ |
+|---|---|
+| `main.tsx` | จุดเริ่ม React |
+| `app/` | routing, navigation และ shell |
+| `features/` | หน้าจอและ API client ของแต่ละฟีเจอร์: auth, aliases, catalog, configuration, monitoring, search และ transformation |
+| `shared/` | UI ใช้ร่วมกัน, ภาษา, การอ่านสถานะ API และ styles |
 
 ## เมนูและเส้นทาง
 

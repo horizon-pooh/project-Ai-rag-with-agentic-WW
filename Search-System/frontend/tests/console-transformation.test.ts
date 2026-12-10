@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {ConsoleAuthError} from "../src/console-auth-api.ts";
-import {createConsoleTransformationApi,parsePriceFile,parseTransformArticles,TransformationError} from "../src/console-transformation-api.ts";
-import {transformationHref,transformationLocation} from "../src/transformation-location.ts";
-import {consoleReturnPath} from "../src/return-path.ts";
+import {ConsoleAuthError} from "../src/features/auth/console-auth-api.ts";
+import {createConsoleTransformationApi,parsePriceFile,parseTransformArticles,TransformationError} from "../src/features/transformation/console-transformation-api.ts";
+import {transformationHref,transformationLocation} from "../src/features/transformation/transformation-location.ts";
+import {consoleReturnPath} from "../src/app/return-path.ts";
 
 const requestId="d4fa984b-4b16-440c-9ec4-4266a65b08ed";
 const token=`review.${"a".repeat(43)}`;

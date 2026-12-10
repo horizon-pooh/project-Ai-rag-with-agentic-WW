@@ -181,9 +181,9 @@ test("CLI dry-run needs no credential, database or paid request",async()=>{
  const run=(...args:string[])=>execFileSync(process.execPath,["--import",import.meta.resolve("tsx"),resolve("src/scripts/check-embedding-provider.ts"),...args],{cwd:directory,encoding:"utf8"});
  try {
   const missing=JSON.parse(run());assert.equal(missing.status,"embedding_not_configured");assert.equal(missing.provider_calls,0);
-  await writeFile(join(directory,".env.embedding.local"),Object.entries({...environment(),LLAMA_EMBEDDING_API_KEY:""}).map(([k,v])=>k+"="+v).join("\n"));
+  await writeFile(join(directory,".env"),Object.entries({...environment(),LLAMA_EMBEDDING_API_KEY:""}).map(([k,v])=>k+"="+v).join("\n"));
   const valid=JSON.parse(run("--dry-run"));assert.equal(valid.status,"embedding_configuration_valid");assert.equal(valid.api_key_present,false);assert.equal(valid.provider_calls,0);
-  await writeFile(join(directory,".env.embedding.local"),Object.entries({...environment(),EMBEDDING_BASE_URL:"https://outside.invalid/v1"}).map(([k,v])=>k+"="+v).join("\n"));
+  await writeFile(join(directory,".env"),Object.entries({...environment(),EMBEDDING_BASE_URL:"https://outside.invalid/v1"}).map(([k,v])=>k+"="+v).join("\n"));
   assert.throws(()=>run("--live")); // Invalid endpoint rejected BEFORE transport.
  }finally{await rm(directory,{recursive:true,force:true});}
 });

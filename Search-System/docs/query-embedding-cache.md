@@ -23,11 +23,10 @@ API เก็บเฉพาะเวกเตอร์คำค้นที่�
 ## ตั้งค่า
 
 ```bash
-cp -n .env.query-cache.example .env.query-cache.local
 npm run dev:hybrid
 ```
 
-ไฟล์นี้เป็นตัวเลือก ค่าเริ่มต้นใช้ได้เลย `dev:hybrid` และ `dev:semantic` โหลดให้ หากรันด้วยวิธีอื่นให้โหลด environment เอง ปิดด้วย `SEARCH_QUERY_CACHE_ENABLED=false`
+ตั้งค่าเพิ่มเติมใน `.env` ได้ตามต้องการ `dev:hybrid` และ `dev:semantic` อ่านไฟล์เดียวกัน ปิดด้วย `SEARCH_QUERY_CACHE_ENABLED=false`
 
 ตัวแปรในไฟล์ตัวอย่างปรับจำนวนรายการ ขนาด อายุ และจำนวนงานพร้อมกันได้ ตัวเลขผิดจะหยุดตั้งค่า ไม่แปลงค่าเงียบ ๆ แคชอยู่ใน API process เท่านั้น คำสั่ง CLI ที่เปิดใหม่แต่ละครั้งไม่ใช้แคชร่วมกับ API
 

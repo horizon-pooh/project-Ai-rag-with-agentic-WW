@@ -7,7 +7,7 @@ import {inspectEmbeddingStorage} from "../repositories/embedding-storage.reposit
 import {databaseErrorCode} from "../database/postgres.js";
 
 try {
- const values=parse(await readFile(".env.embedding-worker.local","utf8"));
+ const values=parse(await readFile(".env","utf8"));
  const database=createEmbeddingWorkerDatabase(readEmbeddingWorkerConfig(values));
  try {
   const identity=await database.check();const client=await database.pool.connect();

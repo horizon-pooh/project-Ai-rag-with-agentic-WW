@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {createConsoleLogsApi,logHref,logLocation} from "../src/console-logs-api.ts";
-import {consoleReturnPath} from "../src/return-path.ts";
+import {createConsoleLogsApi,logHref,logLocation} from "../src/features/monitoring/console-logs-api.ts";
+import {consoleReturnPath} from "../src/app/return-path.ts";
 
 const id="1f13dd75-3c36-4cb8-9e95-75a8d80c1841",otherId="86bbd111-0fa2-45f1-9a2d-4d4abb089d21";
 const cursor=`2026-12-09T10:59:52.000001Z~${id}`;

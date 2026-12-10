@@ -7,9 +7,9 @@ import { databaseErrorCode } from "../database/postgres.js";
 
 const action = process.argv[2];
 if (!["plan","up","down"].includes(action ?? "")) throw new Error("Use db:migrate:plan, db:migrate:up or db:migrate:down");
-// Do not load admin secrets into the API's regular .env or use global process.env as a credential source.
+// Read the migration identity without adding credentials to global process.env.
 const variables: NodeJS.ProcessEnv = {};
-loadEnv({ path: ".env.migration.local", processEnv: variables, quiet: true });
+loadEnv({ path: ".env", processEnv: variables, quiet: true });
 let client: Client | undefined;
 try {
   const url = new URL(variables.MIGRATION_DATABASE_URL ?? "");

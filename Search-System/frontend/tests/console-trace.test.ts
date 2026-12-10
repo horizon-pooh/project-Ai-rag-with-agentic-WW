@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {createConsoleTraceApi} from "../src/console-trace-api.ts";
-import {draftFromHistory} from "../src/console-playground-api.ts";
-import {logLocation,requestHref} from "../src/console-logs-api.ts";
-import {consoleReturnPath} from "../src/return-path.ts";
+import {createConsoleTraceApi} from "../src/features/search/console-trace-api.ts";
+import {draftFromHistory} from "../src/features/search/console-playground-api.ts";
+import {logLocation,requestHref} from "../src/features/monitoring/console-logs-api.ts";
+import {consoleReturnPath} from "../src/app/return-path.ts";
 
 const id="efc0f460-9eab-40cc-b272-da3d1a0245dc",readId="1f13dd75-3c36-4cb8-9e95-75a8d80c1841";
 const signal=new AbortController().signal;

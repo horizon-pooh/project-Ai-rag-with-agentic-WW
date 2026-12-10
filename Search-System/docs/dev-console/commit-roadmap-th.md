@@ -76,7 +76,8 @@ Commit 30–63 ด้านล่างเป็นเลขชุดงาน�
 | 60 | Backend/Deploy · Backend ที่ผ่านใน 30–59 | Compose worker, Console config mounts, migration แยกและ rollback · [พร้อม review](../progress/commit-60.md) | ตรวจ Compose config และกู้คิว/แยก role กับ PostgreSQL ชั่วคราวแล้ว; การ build/up บน Docker Engine ยังไม่ได้ตรวจ |
 | 61 | Full stack/Deploy · Frontend 34–58,60 | เสิร์ฟ static frontend บน Fastify เดิม ปรับ build/package/SPA fallback/API/SSE/private HTTPS | /console และ deep links เปิดได้ assets cache ถูกต้อง /api และ /admin/API errors ไม่ถูก SPA กลืน ตรวจ bundle ด้วย credential จำลอง |
 | 62 | Full stack · 59–61 | E2E เทียบ scope 34 ข้อ ไทย/อังกฤษ keyboard/mobile และ failure recovery · [push แล้ว `1eca698`](../progress/commit-62.md) | ตรวจ Browser → API → PostgreSQL → worker → Browser ในเครื่อง ระบุข้อจำกัดของ source/โมเดลจริงและ deployment รายข้อ |
-| 63 | เอกสาร/ส่งมอบ · 62 | คู่มือไทย การเปิดระบบ สาธิต backup/restore/rollback และรายงานอาจารย์ · [อนุมัติให้ push](../progress/commit-63.md) | ซ้อมกู้ฐานแยกและย้อนรุ่น backend ตรวจผลตามหลักฐาน ต้องได้รับอนุมัติก่อน production cutover |
+| 63 | เอกสาร/ส่งมอบ · 62 | คู่มือไทย การเปิดระบบ สาธิต backup/restore/rollback และรายงานอาจารย์ · [push แล้ว `97535e7`](../progress/commit-63.md) | ซ้อมกู้ฐานแยกและย้อนรุ่น backend ตรวจผลตามหลักฐาน ต้องได้รับอนุมัติก่อน production cutover |
+| 64 | ปรับก่อนส่งขึ้น server · 63 | รวม `.env` และจัดโครงสร้าง Frontend · [ผลตรวจ](../progress/commit-64.md) | ใช้แม่แบบเดียวทั้งเครื่องพัฒนาและ BPLUTONIX; สร้าง mount แยกตาม role และคงเส้นทางหน้าเดิม |
 
 ## ตารางเทียบเลข Backend แผนเดิม
 

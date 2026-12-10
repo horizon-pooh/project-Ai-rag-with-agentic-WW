@@ -17,7 +17,7 @@ export function backfillArguments(args:string[]) {
   maxSeconds:number("--max-seconds","120"),maxAttempts:3,leaseSeconds:120,after:values["--after"]??null}} as const;
 }
 export async function loadBackfillProfile() {
-  return readBackfillProfile(parse(await readFile(".env.embedding.local","utf8")));
+   return readBackfillProfile(parse(await readFile(".env","utf8")));
 }
 export function readBackfillProfile(env:NodeJS.ProcessEnv) {
   const config=readEmbeddingConfiguration(env);
@@ -26,7 +26,7 @@ export function readBackfillProfile(env:NodeJS.ProcessEnv) {
  return {...config,sha};
 }
 export async function ownerClient() {
- const env=parse(await readFile(".env.migration.local","utf8"));const u=new URL(env.MIGRATION_DATABASE_URL??"");
+ const env=parse(await readFile(".env","utf8"));const u=new URL(env.MIGRATION_DATABASE_URL??"");
  if(!["postgresql:","postgres:"].includes(u.protocol) || !["127.0.0.1","localhost","[::1]"].includes(u.hostname) || u.username!=="antonius" ||
   u.pathname!=="/supabase_db_product" || u.password || u.search || u.hash || !env.MIGRATION_DATABASE_PASSWORD)throw new Error("Invalid private owner configuration");
  const client=new Client({host:u.hostname==="[::1]"?"::1":u.hostname,port:Number(u.port||5432),user:"antonius",database:"supabase_db_product",password:env.MIGRATION_DATABASE_PASSWORD,

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {activationReview,configurationHref,configurationTab,createConsoleConfigurationApi}
-  from "../src/console-configuration-api.ts";
-import {ConsoleAuthError} from "../src/console-auth-api.ts";
-import {consoleReturnPath} from "../src/return-path.ts";
+  from "../src/features/configuration/console-configuration-api.ts";
+import {ConsoleAuthError} from "../src/features/auth/console-auth-api.ts";
+import {consoleReturnPath} from "../src/app/return-path.ts";
 
 const id="ed4a98af-873f-45a2-b362-d6e1362ae211";
 const candidate="cd4a98af-873f-45a2-b362-d6e1362ae211";

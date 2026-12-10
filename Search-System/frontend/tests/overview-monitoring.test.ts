@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {setImmediate as tick} from "node:timers/promises";
-import {ConsoleAuthError} from "../src/console-auth-api.ts";
-import {createConsoleOverviewApi} from "../src/console-overview-api.ts";
-import {consoleEventsUrl} from "../src/console-monitoring-client.ts";
-import {watchConsoleFeed,watchSnapshot,type FeedState,type Snapshot} from "../src/overview-monitoring.ts";
+import {ConsoleAuthError} from "../src/features/auth/console-auth-api.ts";
+import {createConsoleOverviewApi} from "../src/features/monitoring/console-overview-api.ts";
+import {consoleEventsUrl} from "../src/features/monitoring/console-monitoring-client.ts";
+import {watchConsoleFeed,watchSnapshot,type FeedState,type Snapshot} from "../src/features/monitoring/overview-monitoring.ts";
 
 const authSignal=new AbortController().signal;
 const json=(fields:object,status=200)=>Response.json({version:"1",request_id:"fixture",status:"ok",...fields},{status});

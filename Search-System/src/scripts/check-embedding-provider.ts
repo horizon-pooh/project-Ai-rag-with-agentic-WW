@@ -8,7 +8,7 @@ async function main():Promise<void> {
  const args=process.argv.slice(2);if(args.length>1 || (args[0]!==undefined && !["--dry-run","--live"].includes(args[0])))throw new EmbeddingError("invalid_input");
  const live=args[0]==="--live";
  let text:string;
- try{text=await readFile(".env.embedding.local","utf8");}
+ try{text=await readFile(".env","utf8");}
  catch(error){
   if(!live && typeof error==="object" && error!==null && "code" in error && error.code==="ENOENT"){
    console.log(JSON.stringify({status:"embedding_not_configured",mode:"dry_run",provider_calls:0,database_writes:0,
@@ -16,7 +16,12 @@ async function main():Promise<void> {
   }
   throw new EmbeddingError("invalid_configuration");
  }
- const {profile,bounds,baseUrl,apiKey}=readEmbeddingConfiguration(parse(text));
+ const values=parse(text);
+ if(!live && !values.EMBEDDING_PROVIDER){
+  console.log(JSON.stringify({status:"embedding_not_configured",mode:"dry_run",provider_calls:0,database_writes:0}));
+  return;
+ }
+ const {profile,bounds,baseUrl,apiKey}=readEmbeddingConfiguration(values);
  if(!live){console.log(JSON.stringify({status:"embedding_configuration_valid",mode:"dry_run",model:profile.model,dimensions:profile.dimensions,
    configuration_hash:embeddingConfigurationHash(profile),api_key_present:Boolean(apiKey),provider_calls:0,database_writes:0}));}
  else {
