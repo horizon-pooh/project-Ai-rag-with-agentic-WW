@@ -5,10 +5,12 @@ import {ConsoleAuthError} from "./console-auth-api.ts";
 import {budgets,createConsoleJobsApi,JobActionError,jobScopes,modelIdPattern,reviewedWrite,shaPattern,
   type ConsoleJob,type EmbeddingSubmission,type JobAction} from "./console-jobs-api.ts";
 import {EmbeddingSettings,JobDetail,JobList,JobScopeLabel} from "./transformation-jobs.tsx";
-import {transformationHref,transformationLocation} from "./transformation-location.ts";
+import {transformationHref,transformationLocation,transformationSteps} from "./transformation-location.ts";
+import {DocumentTransformPanel,PriceSyncPanel} from "./transformation-review.tsx";
 import type {Locale,MessageKey,Translate} from "./i18n.ts";
 
 const api=createConsoleJobsApi();
+const tabs={jobs:"jobsTab",sync:"syncTab",transform:"transformTab",embeddings:"embeddingsTab"} as const;
 const budgetFields=[
   {name:"max_documents",label:"jobMaxDocuments",initial:20},
   {name:"max_tokens",label:"jobMaxTokens",initial:10_000},
@@ -119,17 +121,21 @@ export function Transformation({locale,t,csrf,recheck,authBusy}:{locale:Locale;t
 
   const busy=sending || authBusy;
   const common={location,t,locale,recheck};
+  const reviewProps={t,locale,csrf,authBusy:busy,recheck};
+  const showJobs=location.step==="jobs" || location.step==="embeddings";
   return <div className="system-logs">
     <nav className="log-actions catalog-tabs" aria-label={t("transformation")}>
-      {(["jobs","embeddings"] as const).map(step=><Link key={step} className="button"
+      {transformationSteps.map(step=><Link key={step} className="button"
         aria-current={location.step===step?"page":undefined} to={transformationHref(location,{step})}>
-        {t(step==="jobs"?"jobsTab":"embeddingsTab")}
+        {t(tabs[step])}
       </Link>)}
     </nav>
-    {error && <p role="alert" className="auth-error">{t(error)}</p>}
-    {sending && <p role="status">{t("jobSending")}</p>}
+    {showJobs && error && <p role="alert" className="auth-error">{t(error)}</p>}
+    {showJobs && sending && <p role="status">{t("jobSending")}</p>}
+    <div hidden={location.step!=="sync"}><PriceSyncPanel {...reviewProps}/></div>
+    <div hidden={location.step!=="transform"}><DocumentTransformPanel {...reviewProps}/></div>
     {location.step==="embeddings"?<EmbeddingForm t={t} busy={busy} submit={submitDryRun}
-      selected={location.jobId?transformationHref(location,{step:"jobs"}):null}/>:
+      selected={location.jobId?transformationHref(location,{step:"jobs"}):null}/>:location.step==="jobs" &&
       <div className="log-panels">
         <JobList key={location.after??"latest"} {...common} refreshVersion={refreshVersion}/>
         {location.jobId?<JobDetail key={`${location.jobId}|${location.before??""}`} {...common} id={location.jobId} busy={busy}

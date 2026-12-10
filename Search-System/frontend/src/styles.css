@@ -203,6 +203,16 @@ svg { flex: none; }
 .job-write { margin-block: 14px; }
 .job-history { list-style: none; padding: 0; overflow-wrap: anywhere; }
 .job-history li { padding-block: 8px; border-top: 1px solid var(--border); }
+.transform-form { display: grid; gap: 10px; max-width: 48rem; min-width: 0; }
+.transform-form label { display: grid; gap: 5px; min-width: 0; color: var(--secondary); }
+.transform-form input { min-width: 0; min-height: 44px; padding: 8px; font: inherit; color: #f8fafc;
+  background: #0a1120; border: 1px solid var(--border); border-radius: var(--control-radius); }
+.transform-form p { margin: 0; }
+.transform-review { margin-block: 18px; overflow-wrap: anywhere; }
+.transform-detail { margin-block: 10px; padding: 10px; border: 1px solid var(--border); border-radius: var(--control-radius); }
+.transform-detail summary { cursor: pointer; }
+.transform-documents > div { min-width: 0; }
+.transform-detail .log-json { max-height: 24rem; }
 @media (max-width: 1000px) {
   .log-panels { grid-template-columns: minmax(0,1fr); }
 }

@@ -71,7 +71,11 @@ npm run dev
 
 ข้อมูลแต่ละรายการแยกเป็นสรุป เอกสารค้นหา และสถานะ Embedding สต็อก `0`, สเปก `false`, ค่าที่ไม่ทราบ และเอกสารที่ยังไม่มีจะแสดงต่างกัน ใช้ [Catalog API](../docs/console-catalog.md) กับฐานสินค้า **ทดสอบ** ที่ apply migration `0011` แล้ว (คำสั่ง local ที่ใช้ `DATA_SOURCE=mock` ยังเปิดหน้านี้ได้ แต่ Catalog API จะรายงานว่าไม่พร้อมใช้งาน)
 
-### Transformation: Jobs และ Embeddings
+### Transformation: Sync, Transform, Jobs และ Embeddings
+
+- **ซิงก์ราคา** (`/console/transformation?step=sync`): เลือก [ไฟล์ราคาสาธิต](../tests/fixtures/sync-price-demo.json) หรือวาง JSON กด **ตรวจตัวอย่างการเปลี่ยนแปลง** เพื่อดูราคาเดิมและราคาที่เสนอ จากนั้นกด **ยืนยันอัปเดตราคา** เมื่อตรวจครบ ดูการเปิดใช้ API ใน [คู่มือ Sync ราคา](../docs/console-price-sync.md)
+- **แปลงเอกสาร** (`/console/transformation?step=transform`): กรอกรหัสสินค้า เช่น `100000, 100001` ตรวจตัวอย่าง แล้วเปิดรายละเอียดเพื่อดูข้อมูลต้นทาง ฟิลด์ที่ใช้สร้างเอกสาร และเอกสารเดิม/ใหม่พร้อม hash **ยืนยันอัปเดตเอกสาร** เมื่อพร้อม ตาม [คู่มือ Transform](../docs/console-document-transform.md)
+- การแก้ไฟล์หรือรหัสสินค้าจะล้าง Preview เดิม และหลังยืนยันจะเห็นจำนวนรายการที่บันทึกกับ Request ID ผลยังอยู่เมื่อสลับแท็บในหน้า Transformation จนกว่าจะเริ่มตรวจใหม่หรือรีโหลด
 
 ไปที่ `/console/transformation?step=embeddings` กรอก Model ID, Configuration hash และ Artifact SHA-256 จากโปรไฟล์ที่ลงทะเบียน แล้วตั้งขอบเขตและงบ กด **ตรวจการตั้งค่า dry-run** และ **ยืนยันและเข้าคิว dry-run** เมื่อคิวตอบรับ แท็บ **งาน** จะเปิด Job ID ที่ได้รับโดยอัตโนมัติ ลิงก์ `?step=jobs&jobId=…` ใช้กลับมาดู checkpoint, attempts และ events ได้หลังรีโหลด
 
