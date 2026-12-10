@@ -43,6 +43,8 @@ npm run dev
 - [ผลวัดรอบปัจจุบัน](docs/search-performance-results.md)
 - [Docker สำหรับ API + embedding และ rollback](docs/docker-deployment.md)
 - [Docker Compose สำหรับ Console ในเครื่องทดสอบ](docs/console-compose-local.md)
+- [คู่มือสาธิตและกู้คืน Search Dev Console](docs/dev-console/demo-and-recovery-th.md)
+- [รายงาน Search Dev Console ส่งอาจารย์](docs/dev-console/instructor-report-th.md)
 - [ส่งต่อให้ระบบสนทนา](docs/integration-handoff.md)
 
 ## ตรวจโค้ด
