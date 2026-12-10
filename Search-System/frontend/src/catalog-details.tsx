@@ -4,6 +4,7 @@ import {Panel} from "./components.tsx";
 import {useSnapshot} from "./console-monitoring-hooks.tsx";
 import {createConsoleCatalogApi,type CatalogCategory,type CatalogDocument,type CatalogEmbedding,type CatalogProduct} from "./console-catalog-api.ts";
 import {catalogHref,productsInCategory,type CatalogDetail,type CatalogView} from "./catalog-location.ts";
+import {aliasScope,aliasesHref} from "./aliases-location.ts";
 import type {Locale,MessageKey,Translate} from "./i18n.ts";
 
 const api=createConsoleCatalogApi();
@@ -39,10 +40,14 @@ function ProductSummary({item,locale,t}:{item:CatalogProduct}&TextProps){
     ]}/>
     <h3>{t("traceSpecs")}</h3>
     {item.specs.length===0?<p>{t("catalogNoItems")}</p>:<ul className="catalog-evidence">
-      {item.specs.map(spec=><li key={spec.id}><strong>{spec.name}</strong> · <code>{spec.id}</code><br/>
-        {catalogValue(spec.decimal??spec.value,locale,t)} {spec.unit??""}
-        {spec.required && <span className="muted"> · {t("catalogRequired")}</span>}
-      </li>)}
+      {item.specs.map(spec=>{
+        const scope=aliasScope(item.category,spec.id);
+        return <li key={spec.id}><strong>{spec.name}</strong> · <code>{spec.id}</code><br/>
+          {catalogValue(spec.decimal??spec.value,locale,t)} {spec.unit??""}
+          {spec.required && <span className="muted"> · {t("catalogRequired")}</span>}
+          {scope && <> · <Link to={aliasesHref(scope)}>{t("aliasManage")}</Link></>}
+        </li>;
+      })}
     </ul>}
     <h3>{t("catalogFeatures")}</h3>
     {item.features.length===0 && <p>{t("catalogNoItems")}</p>}
@@ -81,6 +86,7 @@ function CategorySummary({item,params,locale,t}:{item:CatalogCategory;params:URL
         {t("catalogViewChildren")}
       </Link>}
       <Link className="button" to={productsInCategory(params,item.id,item.children>0)}>{t("catalogViewProducts")}</Link>
+      <Link className="button" to={aliasesHref({category_id:item.id,attribute_id:null})}>{t("aliasManage")}</Link>
     </div>
   </>;
 }

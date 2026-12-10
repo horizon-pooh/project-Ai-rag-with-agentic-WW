@@ -213,6 +213,11 @@ svg { flex: none; }
 .transform-detail summary { cursor: pointer; }
 .transform-documents > div { min-width: 0; }
 .transform-detail .log-json { max-height: 24rem; }
+.alias-editor { margin-block: 16px; padding: 14px; border: 1px solid var(--border); border-radius: var(--control-radius); }
+.alias-list { padding: 0; list-style: none; overflow-wrap: anywhere; }
+.alias-list li { border-top: 1px solid var(--border); padding-block: 10px; }
+.alias-list .log-actions { margin-top: 6px; }
+.alias-label { white-space: pre-wrap; }
 @media (max-width: 1000px) {
   .log-panels { grid-template-columns: minmax(0,1fr); }
 }
