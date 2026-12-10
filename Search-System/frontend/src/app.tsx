@@ -1,6 +1,6 @@
 import {useEffect,useState} from "react";
 import {Link,Navigate,Route,Routes,useLocation} from "react-router-dom";
-import {PageHeader,Panel,ResourceState,useResource} from "./components.tsx";
+import {PageHeader} from "./components.tsx";
 import {ConsoleShell} from "./console-shell.tsx";
 import {isLocale,translate,type Locale,type Translate} from "./i18n.ts";
 import {pages,type ConsolePage} from "./navigation.ts";
@@ -14,6 +14,7 @@ import {Requests} from "./requests.tsx";
 import {Catalog} from "./catalog.tsx";
 import {Transformation} from "./transformation.tsx";
 import {Aliases} from "./aliases.tsx";
+import {Configuration} from "./configuration.tsx";
 import {draftFromHistory,type SubmittedDraft} from "./console-playground-api.ts";
 
 const localeKey="search-console.locale";
@@ -24,10 +25,6 @@ function initialLocale():Locale {
     if(isLocale(stored))return stored;
   } catch { /* Storage may be blocked in preview environments. */ }
   return "en";
-}
-
-function PendingPage({t}:{t:Translate}){
-  return <Panel title={t("availability")}><ResourceState state={useResource()} t={t}/></Panel>;
 }
 
 export function App(){
@@ -85,8 +82,8 @@ export function App(){
       case "catalog":return <Catalog key={id} t={t} locale={locale} recheck={auth.recheck}/>;
       case "transformation":return <Transformation key={id} t={t} locale={locale} csrf={csrf_token} recheck={auth.recheck} authBusy={auth.busy}/>;
       case "aliases":return <Aliases key={id} t={t} locale={locale} csrf={csrf_token} recheck={auth.recheck} authBusy={auth.busy}/>;
+      case "configuration":return <Configuration key={id} t={t} locale={locale} csrf={csrf_token} recheck={auth.recheck} authBusy={auth.busy}/>;
       case "logs":return <SystemLogs key={id} t={t} locale={locale} recheck={auth.recheck}/>;
-      default:return <PendingPage t={t}/>;
     }
   };
   return <ConsoleShell {...language} username={username} logout={logout} busy={auth.busy}><Routes>

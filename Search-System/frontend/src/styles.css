@@ -218,6 +218,22 @@ svg { flex: none; }
 .alias-list li { border-top: 1px solid var(--border); padding-block: 10px; }
 .alias-list .log-actions { margin-top: 6px; }
 .alias-label { white-space: pre-wrap; }
+.configuration { overflow-wrap: anywhere; }
+.configuration-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: 12px; }
+.configuration-facts dt { color: var(--muted); }
+.configuration-facts dd { margin: 4px 0 0; }
+.configuration-editor { min-inline-size: 0; padding: 0; margin: 0; border: 0; }
+.configuration-editor > .log-actions { margin-top: 12px; }
+.configuration-table { overflow-x: auto; }
+.configuration-table table { width: 100%; border-collapse: collapse; }
+.configuration-table th, .configuration-table td { padding: 8px; text-align: start; vertical-align: top; border-bottom: 1px solid var(--border); }
+.configuration-table small { display: block; margin-top: 4px; }
+.configuration-table input[type=number] { width: 7rem; }
+.configuration-confirm { margin-top: 12px; }
+.configuration-confirm label { display: flex; align-items: baseline; gap: 8px; margin-block: 12px; }
+.configuration-versions { list-style: none; padding: 0; }
+.configuration-versions > li { border-top: 1px solid var(--border); padding-block: 12px; }
+.configuration-versions details { margin-bottom: 8px; }
 @media (max-width: 1000px) {
   .log-panels { grid-template-columns: minmax(0,1fr); }
 }
