@@ -30,6 +30,8 @@ test("each Console container accepts only its own credentials and local endpoint
     }
   }
   assert.throws(()=>validateConsoleContainerEnvironment({...api,CONSOLE_ORIGIN:"https://demo.test"},"api"),/local Console origin/);
+  assert.equal(validateConsoleContainerEnvironment({...api,CONSOLE_ORIGIN:"https://localhost:3443"},"api").CONSOLE_ORIGIN,
+    "https://localhost:3443");
   assert.throws(()=>validateConsoleContainerEnvironment({...api,HOST:"0.0.0.0"},"api"),/Invalid Console container configuration/);
   assert.throws(()=>validateConsoleContainerEnvironment({...worker,
     CONSOLE_WORKER_DATABASE_URL:migration.CONSOLE_MIGRATION_DATABASE_URL},"worker"),/Invalid Console database/);
@@ -44,7 +46,7 @@ test("mounted Console API config erases inherited settings and fixes the local b
   };
   applyConsoleContainerApiEnvironment(validateConsoleContainerEnvironment(api,"api"),environment);
   assert.deepEqual(environment,{...api,HOME:"fixture",HOST:"127.0.0.1",PORT:"3190",NODE_ENV:"development",DATA_SOURCE:"postgres",
-    CONSOLE_DATABASE_ENABLED:"true",SEARCH_API_ENABLED:"true"});
+    CONSOLE_DATABASE_ENABLED:"true",CONSOLE_WEB_ENABLED:"true",SEARCH_API_ENABLED:"true"});
 });
 
 test("Console mount rejects files readable by others and symbolic links",{skip:process.getuid?.()===0},async()=>{

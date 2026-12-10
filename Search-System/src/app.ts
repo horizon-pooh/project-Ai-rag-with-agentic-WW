@@ -24,6 +24,7 @@ import {createDocumentTransformRepository} from "./repositories/console-document
 import {createConsoleAliasRepository} from "./repositories/console-aliases.repository.js";
 import {createConsoleConfiguration} from "./repositories/console-configuration.repository.js";
 import {manageSearchConfiguration} from "./runtime/console-configuration-runtime.js";
+import {consoleWebBuildPath,consoleWebPlugin} from "./http/console-web.routes.js";
 
 export interface AppOptions extends SearchRuntimeOptions {
   logger?:boolean;
@@ -33,6 +34,7 @@ export interface AppOptions extends SearchRuntimeOptions {
   readinessNow?:()=>number;
   telemetryWriter?:SearchTelemetryWriter;
   consoleCatalog?:ConsoleCatalogReader;
+  consoleWebDirectory?:string;
 }
 export function buildApp(options:AppOptions={}) {
  const deadlineMs=options.searchDeadlineMs??DEFAULT_SEARCH_DEADLINE_MS;
@@ -90,7 +92,7 @@ export function buildApp(options:AppOptions={}) {
  app.setNotFoundHandler(routeNotFound);
   if(runtime.api && configured.service)
    app.register(toolApiPlugin,{prefix:"/api",config:runtime.api,service:configured.service,deadlineMs,telemetry});
-  if(consoleAuth)app.register(consoleAuthPlugin,{prefix:"/admin/api/v1",...consoleAuth,telemetryReader,telemetryStream,
+   if(consoleAuth)app.register(consoleAuthPlugin,{prefix:"/admin/api/v1",...consoleAuth,telemetryReader,telemetryStream,
      jobs:consoleDb?createConsoleJobs(consoleDb):undefined,
      priceSync:priceSyncPool?createPriceSyncRepository(priceSyncPool):undefined,
      documentTransform:documentTransformPool?createDocumentTransformRepository(documentTransformPool):undefined,
@@ -100,7 +102,9 @@ export function buildApp(options:AppOptions={}) {
       }:undefined,
     catalogInspection:{reader:options.consoleCatalog??configured.catalogReader,deadlineMs},
     playground:{service:configured.service,deadlineMs,telemetry},
-  readiness:()=>({catalog:catalog(),console:consoleDatabase(),embedding:embedding()})});
+   readiness:()=>({catalog:catalog(),console:consoleDatabase(),embedding:embedding()})});
+   if(consoleAuth && (options.consoleWebDirectory || env.CONSOLE_WEB_ENABLED==="true"))
+    app.register(consoleWebPlugin,{prefix:"/console",directory:options.consoleWebDirectory??consoleWebBuildPath});
  app.get("/health",async()=>({status:"ok",service:"search-system"}));
  app.get("/ready",async(_request,reply)=>{
    const ready=Boolean(runtime.api && configured.ready() && catalog().status==="ready");

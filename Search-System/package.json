@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
+    "build:console": "npm run build && npm --prefix frontend run build",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit && tsc --project tsconfig.test.json",
     "test": "node --import tsx --test tests/*.test.ts",

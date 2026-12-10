@@ -47,9 +47,9 @@ export function validateConsoleContainerEnvironment(raw:unknown,role:Role):Recor
   }
   if(role==="api"){
     Object.assign(values,{NODE_ENV:"development",HOST:"127.0.0.1",PORT:"3190",DATA_SOURCE:"postgres",
-      SEARCH_API_ENABLED:"true",CONSOLE_DATABASE_ENABLED:"true"});
+      SEARCH_API_ENABLED:"true",CONSOLE_DATABASE_ENABLED:"true",CONSOLE_WEB_ENABLED:"true"});
     const auth=readConsoleAuthConfig(values);
-    if(auth.origin!=="http://127.0.0.1:3190")throw new Error("Require the local Console origin");
+    if(!["http://127.0.0.1:3190","https://localhost:3443"].includes(auth.origin))throw new Error("Require the local Console origin");
     readConsoleDatabaseConfig(values);
     readDatabaseConfig(values);
     readToolApiConfig(values);

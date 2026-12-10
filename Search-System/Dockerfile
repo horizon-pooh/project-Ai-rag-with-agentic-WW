@@ -7,6 +7,14 @@ COPY tsconfig.json ./
 COPY src ./src
 RUN npm run build
 
+FROM node:24-bookworm-slim AS console-build
+WORKDIR /app/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend/index.html frontend/tsconfig.json frontend/vite.config.ts ./
+COPY frontend/src ./src
+RUN npm run build
+
 FROM node:24-bookworm-slim AS production-dependencies
 WORKDIR /app
 COPY package.json package-lock.json ./
@@ -27,3 +35,4 @@ FROM runtime-base AS console-migration
 COPY migrations-console ./migrations-console
 
 FROM runtime-base AS runtime
+COPY --from=console-build /app/frontend/dist ./frontend/dist

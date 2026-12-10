@@ -97,6 +97,8 @@ npm run dev
 
 ## ตรวจและสาธิต
 
+ถ้าต้องการเปิดหน้า build จาก Fastify โดยตรง ให้ติดตั้ง dependencies ของ Backend และ Frontend แล้วรัน `npm run build:console` จาก `Search-System/` ตั้ง `CONSOLE_WEB_ENABLED=true` คู่กับ Console database และ `CONSOLE_ORIGIN` ที่ตรงกับ origin ของ Fastify แล้วเปิด `/console/` วิธี Compose เปิดใช้งานหน้าเว็บให้อยู่แล้ว ดู [การรันในเครื่องและ HTTPS](../docs/console-compose-local.md)
+
 ```bash
 npm run typecheck
 npm test

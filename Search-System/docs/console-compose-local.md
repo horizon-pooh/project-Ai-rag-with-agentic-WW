@@ -1,6 +1,6 @@
 # รัน Search Console ด้วย Compose ในเครื่องทดสอบ
 
-ใช้ `compose.console.yaml` แยก project ชื่อ `search-console-local` จาก Compose บน BPLUTONIX ชุดนี้ใช้ฐาน PostgreSQL ทดสอบที่มีอยู่บนเครื่อง ไม่สร้าง PostgreSQL container หรือย้ายข้อมูล และยังไม่เสิร์ฟหน้า `/console/` จาก API
+ใช้ `compose.console.yaml` แยก project ชื่อ `search-console-local` จาก Compose บน BPLUTONIX ชุดนี้ใช้ฐาน PostgreSQL ทดสอบที่มีอยู่บนเครื่อง ไม่สร้าง PostgreSQL container หรือย้ายข้อมูล Fastify เสิร์ฟหน้า `/console/` จาก build ที่อยู่ใน runtime image
 
 | Service | ทำหน้าที่ | Config ที่อ่าน |
 |---|---|---|
@@ -93,8 +93,25 @@ dc ps
 
 `/health` ตรวจว่า API ยังทำงาน; `/ready` ตรวจว่า Search พร้อม คิว worker ยืนยันโดยส่งงาน `verification` และดูสถานะ `completed` ตาม [คู่มือ Jobs API](console-jobs.md) ทดสอบการกู้คืนโดย `dc stop worker`, ส่งงานให้ค้าง `queued` แล้ว `dc up -d --no-build worker` งานเดิมต้องไปถึง `completed` โดยไม่ต้องส่งใหม่
 
+เปิด `http://127.0.0.1:3190/console/` โดยไม่ต้องเปิด Vite หากใช้ HTTPS ให้เปิด `https://localhost:3443/console/` ตามหัวข้อด้านล่าง
+
 ## 4. หยุดหรือย้อนรุ่น
 
 ใช้ `dc stop api worker` หรือ `dc down` เพื่อหยุดเฉพาะ project นี้ ฐานอยู่บน host จึงยังเก็บ session, Configuration และคิวไว้ หากย้อนโปรแกรม ให้เลือก **tag ที่เคยทดสอบว่าอ่าน Console schema ปัจจุบันได้** และ JSON ของรุ่นนั้น แล้ว `dc up -d --no-build --force-recreate api worker` อย่าใช้ image ที่ยังไม่รู้ว่าเข้ากับ schema หรือย้อน SQL แบบอัตโนมัติ ถ้ายังไม่มี image ที่เข้ากัน ให้หยุด stack และเก็บฐานไว้ตรวจสอบ หากเปลี่ยนไฟล์ config ด้วยการแทนไฟล์ใหม่ ใช้ `--force-recreate` เพื่อให้ container mount ไฟล์ใหม่
 
-การตรวจของชุดนี้ผ่าน `docker compose config` และทดสอบ entrypoints เป็นโปรเซส Node กับ PostgreSQL ชั่วคราว รวมการกู้คิวหลัง restart ยังไม่ได้ทดสอบ `docker compose build/up` บน Docker Engine
+## HTTPS เฉพาะเครื่อง
+
+1. เตรียม certificate สำหรับ `localhost` ที่ browser ของเครื่องทดสอบเชื่อถือ และเก็บ private key ไว้นอก repo
+2. ตั้ง `CONSOLE_ORIGIN` ใน `api.json` เป็น `https://localhost:3443` แล้วสั่ง `dc up -d --no-build --force-recreate api` พอร์ต Fastify ยังคงเป็น `127.0.0.1:3190`
+3. เปิด Caddy บนเครื่องทดสอบจากโฟลเดอร์ `Search-System`:
+
+   ```bash
+   export CONSOLE_TLS_CERT=/absolute/path/to/localhost.pem
+   export CONSOLE_TLS_KEY=/absolute/path/to/localhost-key.pem
+   caddy validate --adapter caddyfile --config deploy/console-local.Caddyfile
+   caddy run --adapter caddyfile --config deploy/console-local.Caddyfile
+   ```
+
+4. เปิด `https://localhost:3443/console/` Browser จะใช้ origin เดียวกันสำหรับ static files, session, API และ SSE Proxy bind เฉพาะ `127.0.0.1` และส่ง SSE ทันที Console ใช้ session cookie `Secure` เมื่อ origin เป็น HTTPS ใช้ origin เดียวตลอดการสาธิตเพื่อให้การตรวจ Origin/CSRF ตรงกัน
+
+การตรวจในเครื่องผ่าน `docker compose config`, Fastify build และ HTTPS ผ่าน Caddy รวมถึงการทดสอบ entrypoints เป็นโปรเซส Node กับ PostgreSQL ชั่วคราว ยังไม่ได้ทดสอบ `docker compose build/up` บน Docker Engine
