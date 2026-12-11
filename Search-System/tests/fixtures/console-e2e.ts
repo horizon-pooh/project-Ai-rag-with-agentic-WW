@@ -158,7 +158,8 @@ try {
     SEARCH_DATABASE_PASSWORD:rolePasswords.search_api,SEARCH_PRODUCT_HYBRID_ENABLED:"true",SEARCH_PRODUCT_HYBRID_MODEL_ID:"EM0001",
     CONSOLE_PRICE_SYNC_DEMO_ENABLED:"true",CONSOLE_PRICE_SYNC_DATABASE_PASSWORD:rolePasswords.search_price_sync,
     CONSOLE_DOCUMENT_TRANSFORM_DEMO_ENABLED:"true",CONSOLE_DOCUMENT_TRANSFORM_DATABASE_PASSWORD:rolePasswords.search_document_transform,
-    CONSOLE_ALIASES_DEMO_ENABLED:"true",CONSOLE_ALIASES_DATABASE_PASSWORD:rolePasswords.search_alias_admin,...modelEnv,
+    CONSOLE_ALIASES_DEMO_ENABLED:"true",CONSOLE_ALIASES_DATABASE_PASSWORD:rolePasswords.search_alias_admin,
+    CONSOLE_EMBEDDING_ENABLED:"true",...modelEnv,
   });
   api=buildApp({logger:false});
   await api.listen({host:"127.0.0.1",port:3192});

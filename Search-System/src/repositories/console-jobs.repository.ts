@@ -1,5 +1,6 @@
 import {randomUUID} from "node:crypto";
 import type {Pool,PoolClient} from "pg";
+import type {ReviewedProduct} from "../embeddings/backfill.types.js";
 
 export const jobStates=["queued","running","cancel_requested","cancelled","interrupted","failed","completed"] as const;
 export type JobState=typeof jobStates[number];
@@ -8,7 +9,9 @@ export type Checkpoint=Record<string,unknown>;
 export interface EmbeddingJobOptions {
   mode:"dry_run"|"write";model_id:string;configuration_hash:string;artifact_sha256:string;
   max_documents:number;max_tokens:number;max_seconds:number;
+  products?:ReviewedProduct[];
 }
+export const selectedEmbeddingKind="product_embedding_selection";
 type Control="cancel"|"resume"|"retry";
 type EndState="completed"|"failed"|"interrupted"|"cancelled";
 type ErrorCode="lease_expired"|"handler_failed"|"worker_shutdown";
@@ -43,19 +46,33 @@ async function event(client:PoolClient,job:JobRow,kind:string,actor?:{id:string;
   else await client.query("INSERT INTO search_console.job_events(job_id,attempt,kind) VALUES($1,$2,$3)",[job.id,job.attempt,kind]);
 }
 
+async function submit(client:PoolClient,kind:string,scope:JobScope,key:string,actor:{id:string;requestId:string},options:EmbeddingJobOptions|null) {
+  const inserted=(await client.query<JobRow>(`INSERT INTO search_console.jobs(id,owner_id,idempotency_key,kind,scope,options,configuration_version)
+    VALUES($1,$2,$3,$4,$5,$6,(SELECT active_version FROM search_console.configuration_state WHERE singleton))
+    ON CONFLICT(owner_id,idempotency_key) DO NOTHING RETURNING ${columns}`,
+  [randomUUID(),actor.id,key,kind,scope,options])).rows[0];
+  if(inserted){await event(client,inserted,"queued",actor);return {job:inserted,created:true};}
+  const {rows:[existing]}=await client.query<JobRow>(`SELECT ${columns} FROM search_console.jobs
+    WHERE owner_id=$1 AND idempotency_key=$2 AND options IS NOT DISTINCT FROM $3::jsonb`,[actor.id,key,options]);
+  if(!existing || existing.kind!==kind || existing.scope!==scope)throw new JobConflict("Idempotency key already used");
+  return {job:existing,created:false};
+}
+
 export function createConsoleJobs(database:Database) {
   return {
     submit(kind:string,scope:JobScope,key:string,actor:{id:string;requestId:string},options:EmbeddingJobOptions|null=null) {
+      return transaction(database,client=>submit(client,kind,scope,key,actor,options));
+    },
+    writeReviewedProducts(id:string,actor:{id:string;requestId:string}) {
       return transaction(database,async client=>{
-        const inserted=(await client.query<JobRow>(`INSERT INTO search_console.jobs(id,owner_id,idempotency_key,kind,scope,options,configuration_version)
-          VALUES($1,$2,$3,$4,$5,$6,(SELECT active_version FROM search_console.configuration_state WHERE singleton))
-          ON CONFLICT(owner_id,idempotency_key) DO NOTHING RETURNING ${columns}`,
-        [randomUUID(),actor.id,key,kind,scope,options])).rows[0];
-        if(inserted){await event(client,inserted,"queued",actor);return {job:inserted,created:true};}
-        const {rows:[existing]}=await client.query<JobRow>(`SELECT ${columns} FROM search_console.jobs
-          WHERE owner_id=$1 AND idempotency_key=$2 AND options IS NOT DISTINCT FROM $3::jsonb`,[actor.id,key,options]);
-        if(!existing || existing.kind!==kind || existing.scope!==scope)throw new JobConflict("Idempotency key already used");
-        return {job:existing,created:false};
+        const {rows:[preview]}=await client.query<JobRow>(`SELECT ${columns} FROM search_console.jobs
+          WHERE id=$1 AND owner_id=$2 AND kind=$3 AND scope='products'`,[id,actor.id,selectedEmbeddingKind]);
+        if(!preview)return null;
+        const options=preview.options;
+        const progress=preview.checkpoint?.progress as {eligible?:number}|undefined;
+        if(preview.state!=="completed" || options?.mode!=="dry_run" || !options.products?.length ||
+          progress?.eligible!==options.products.length)throw new JobConflict("Selection must pass its dry-run");
+        return submit(client,selectedEmbeddingKind,"products",`write-selected-${id}`,actor,{...options,mode:"write"});
       });
     },
     list(after:string|null,limit:number) {

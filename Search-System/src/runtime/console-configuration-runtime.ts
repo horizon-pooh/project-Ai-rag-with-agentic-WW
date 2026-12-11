@@ -83,6 +83,7 @@ export function manageSearchConfiguration(initial:Runtime,build:(values:Configur
     details:(...args)=>borrow(generation=>generation.search.service!.details(...args)),
   };
   const reader:ConsoleCatalogReader={
+    reviewProductEmbeddings:(...args)=>borrow(generation=>generation.runtime.catalogReader!.reviewProductEmbeddings(...args)),
     productReadiness:(...args)=>borrow(generation=>generation.runtime.catalogReader!.productReadiness(...args)),
     products:(...args)=>borrow(generation=>generation.runtime.catalogReader!.products(...args)),
     product:(...args)=>borrow(generation=>generation.runtime.catalogReader!.product(...args)),

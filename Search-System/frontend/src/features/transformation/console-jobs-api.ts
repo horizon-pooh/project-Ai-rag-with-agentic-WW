@@ -21,6 +21,7 @@ export type EmbeddingOptions={
   mode:typeof jobModes[number];model_id:string;configuration_hash:string;artifact_sha256:string;
 } & Record<keyof typeof budgets,number>;
 export type EmbeddingSubmission={kind:"embedding";scope:JobScope;options:EmbeddingOptions};
+const selectedEmbeddingKind="product_embedding_selection";
 
 const matches=(value:unknown,pattern:RegExp):value is string=>typeof value==="string" && pattern.test(value);
 const cursor=(value:unknown):value is string|null=>value===null ||
@@ -60,9 +61,16 @@ function job(value:unknown) {
     typeof value.kind!=="string" || !oneOf(value.scope,jobScopes) || !oneOf(value.state,jobStates) || !count(value.attempt) ||
     !dateOrNull(value.lease_until) || !timestamp(value.created_at) || !timestamp(value.updated_at))
     throw new Error("Invalid job");
+  const selected=record(value.options)?value.options.products:undefined;
+  if(value.kind===selectedEmbeddingKind && (!Array.isArray(selected) || selected.length<1 || selected.length>10))
+    throw new Error("Invalid reviewed product selection");
   return {id:value.id,number:value.number,kind:value.kind,scope:value.scope,state:value.state,attempt:value.attempt,
     leaseUntil:value.lease_until,createdAt:value.created_at,updatedAt:value.updated_at,
-    options:value.options===null?null:options(value.options),checkpoint:checkpoint(value.checkpoint)};
+    options:value.options===null?null:options(value.options),checkpoint:checkpoint(value.checkpoint),
+    products:Array.isArray(selected)?selected.map((item:unknown)=>{
+      if(!record(item) || !count(item.article_id) || !/^1[0-9]{5}$/.test(String(item.article_id)))throw new Error("Invalid reviewed product");
+      return item.article_id;
+    }):null};
 }
 
 function attempt(value:unknown) {
@@ -91,6 +99,11 @@ export function reviewedWrite(job:ConsoleJob):EmbeddingSubmission|null {
   if(job.kind!=="embedding" || job.state!=="completed" || job.options?.mode!=="dry_run" ||
     !job.checkpoint?.progress.some(entry=>entry.key==="eligible" && entry.n>0))return null;
   return {kind:"embedding",scope:job.scope,options:{...job.options,mode:"write"}};
+}
+
+export function canWriteReviewedProducts(job:ConsoleJob):boolean {
+  return job.kind===selectedEmbeddingKind && job.state==="completed" && job.options?.mode==="dry_run" &&
+    !!job.products?.length && !!job.checkpoint?.progress.some(entry=>entry.key==="eligible" && entry.n===job.products?.length);
 }
 
 export class JobActionError extends Error {
@@ -143,6 +156,22 @@ export function createConsoleJobsApi(fetcher:typeof fetch=fetch) {
       const item=job(body.job);
       if(created!==body.created || item.kind!==input.kind || item.scope!==input.scope ||
         JSON.stringify(item.options)!==JSON.stringify(payload.options))throw new Error("Mismatched job submission");
+      return item;
+    },
+    async previewProducts(articleIds:number[],key:string,csrf:string,signal:AbortSignal) {
+      const {body}=await post("/product-preview",csrf,{article_ids:articleIds},signal,key);
+      const item=job(body.job);
+      if(item.kind!==selectedEmbeddingKind || item.options?.mode!=="dry_run" ||
+        !item.products || item.products.length!==articleIds.length || articleIds.some(id=>!item.products?.includes(id)))
+        throw new Error("Mismatched reviewed product preview");
+      return item;
+    },
+    async writeReviewedProducts(preview:ConsoleJob,csrf:string,signal:AbortSignal) {
+      if(!canWriteReviewedProducts(preview))throw new Error("Invalid reviewed job");
+      const {body}=await post(`/${preview.id}/write-reviewed-products`,csrf,{},signal);
+      const item=job(body.job);
+      if(item.kind!==selectedEmbeddingKind || item.options?.mode!=="write" ||
+        JSON.stringify(item.products)!==JSON.stringify(preview.products))throw new Error("Mismatched reviewed write job");
       return item;
     },
     async control(current:ConsoleJob,action:JobAction,csrf:string,signal:AbortSignal) {

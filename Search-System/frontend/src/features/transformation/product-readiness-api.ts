@@ -10,7 +10,8 @@ export async function readProductReadiness(signal:AbortSignal,state:ReadinessSta
   const body=await readMonitoring(fetcher,`catalog/product-readiness?${query}`,signal);
   const model=body.model_status;
   if(oneOf(model,["not_configured","model_unavailable"]))return {kind:model};
-  if(model!=="configured" || !record(body.counts) || !Array.isArray(body.items) || body.items.length>25)
+  if(model!=="configured" || !record(body.counts) || !Array.isArray(body.items) || body.items.length>25 ||
+    !record(body.actions) || typeof body.actions.documents!=="boolean" || typeof body.actions.embeddings!=="boolean")
     throw new Error("Invalid product readiness response");
   const counts=body.counts;
   const {document_missing,embedding_missing,stale,ready}=counts;
@@ -27,5 +28,6 @@ export async function readProductReadiness(signal:AbortSignal,state:ReadinessSta
   if(next!==null && (!count(next) || String(next)!==items.at(-1)?.id))
     throw new Error("Invalid product readiness cursor");
   return {kind:"configured" as const,counts:{document_missing,embedding_missing,stale,ready},
+    actions:{documents:body.actions.documents,embeddings:body.actions.embeddings},
     items,nextAfter:next===null?null:String(next)};
 }

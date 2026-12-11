@@ -2,7 +2,7 @@ import {useCallback,useEffect,useRef,useState} from "react";
 import {Link} from "react-router-dom";
 import {Panel} from "../../shared/components.tsx";
 import {useSnapshot} from "../monitoring/console-monitoring-hooks.tsx";
-import {availableJobAction,createConsoleJobsApi,reviewedWrite,type ConsoleJob,type EmbeddingOptions,type JobAction,
+import {availableJobAction,canWriteReviewedProducts,createConsoleJobsApi,reviewedWrite,type ConsoleJob,type EmbeddingOptions,type JobAction,
   type JobScope} from "./console-jobs-api.ts";
 import {transformationHref,transformationLocation} from "./transformation-location.ts";
 import type {Locale,MessageKey,Translate} from "../../shared/i18n.ts";
@@ -95,7 +95,7 @@ export function JobDetail({location,id,t,locale,recheck,busy,control,startWrite}
   const data="data" in value?value.data:undefined;
   const job=data?.job;
   const action=job && value.kind==="current"?availableJobAction(job.state):null;
-  const write=job && value.kind==="current"?reviewedWrite(job):null;
+  const write=job && value.kind==="current" && (!!reviewedWrite(job) || canWriteReviewedProducts(job));
   const confirming=review?.attempt===job?.attempt?review?.action:null;
   const checkpoint=job?.checkpoint;
   const attemptErrors=data?.attempts.some(attempt=>attempt.error!==null);
@@ -132,7 +132,8 @@ export function JobDetail({location,id,t,locale,recheck,busy,control,startWrite}
         {t(actions[action])}
       </button>}
       <h3>{t("jobProgress")}</h3>
-      {job.options && <p>{t("jobTotalUnknown")}</p>}
+      {job.products?<p>{t("productSelected")}: {job.products.map(id=><code key={id} className="readiness-article">{id}</code>)}</p>:
+        job.options && <p>{t("jobTotalUnknown")}</p>}
       {!checkpoint?.progress.length && !checkpoint?.step && <p>{t("jobNoProgress")}</p>}
       {checkpoint && <dl className="log-meta catalog-fields">
         {checkpoint.step && <div><dt>{t("jobCheckpoint")}</dt><dd>{t(checkpoint.step==="started"?"jobVerificationStarted":"jobVerified")}</dd></div>}
@@ -142,10 +143,17 @@ export function JobDetail({location,id,t,locale,recheck,busy,control,startWrite}
         {checkpoint.stopped && <div><dt>{t("jobStopReason")}</dt><dd>{t(stops[checkpoint.stopped])}</dd></div>}
       </dl>}
       {job.options && <>
-        <h3>{t("jobSettings")}</h3>
-        <EmbeddingSettings options={job.options} t={t}/>
+        <details open={!job.products}>
+          <summary>{t("jobSettings")}</summary>
+          <EmbeddingSettings options={job.options} t={t}/>
+        </details>
+        {job.products && job.state==="completed" && job.options.mode==="dry_run" && !canWriteReviewedProducts(job) &&
+          <p role="status">{t("productPreviewIncomplete")}</p>}
+        {job.products && job.state==="completed" && job.options.mode==="write" &&
+          (checkpoint?.progress.find(entry=>entry.key==="ready")?.n??0)<job.products.length &&
+          <p role="status">{t("productWriteIncomplete")}</p>}
         {write && <div className="job-write">
-          <p>{t("jobWriteImpact")}</p>
+          <p>{t(job.products?"productWriteImpact":"jobWriteImpact")}</p>
           {confirming==="write"?<div className="log-actions">
             <button autoFocus className="button" type="button" onClick={()=>setReview(null)}>{t("jobBackToDetail")}</button>
             <button className="button primary" type="button" disabled={busy} onClick={()=>{

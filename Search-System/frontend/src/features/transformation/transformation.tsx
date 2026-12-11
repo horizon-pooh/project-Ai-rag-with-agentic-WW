@@ -2,7 +2,7 @@ import {useEffect,useRef,useState,type FormEvent} from "react";
 import {Link,useNavigate,useSearchParams} from "react-router-dom";
 import {Panel} from "../../shared/components.tsx";
 import {ConsoleAuthError} from "../auth/console-auth-api.ts";
-import {budgets,createConsoleJobsApi,JobActionError,jobScopes,modelIdPattern,reviewedWrite,shaPattern,
+import {budgets,canWriteReviewedProducts,createConsoleJobsApi,JobActionError,jobScopes,modelIdPattern,reviewedWrite,shaPattern,
   type ConsoleJob,type EmbeddingSubmission,type JobAction} from "./console-jobs-api.ts";
 import {EmbeddingSettings,JobDetail,JobList,JobScopeLabel} from "./transformation-jobs.tsx";
 import {transformationHref,transformationLocation,transformationSteps} from "./transformation-location.ts";
@@ -17,6 +17,8 @@ const budgetFields=[
   {name:"max_tokens",label:"jobMaxTokens",initial:10_000},
   {name:"max_seconds",label:"jobMaxSeconds",initial:60},
 ] as const;
+// getRandomValues also works when the test Console uses HTTP on a VPN IP.
+const newJobKey=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,"0")).join("");
 
 function EmbeddingForm({t,busy,selected,submit}:{t:Translate;busy:boolean;selected:string|null;
   submit:(input:EmbeddingSubmission)=>void;
@@ -100,7 +102,7 @@ export function Transformation({locale,t,csrf,recheck,authBusy}:{locale:Locale;t
   function submitDryRun(input:EmbeddingSubmission){
     void mutate(async signal=>{
       const signature=JSON.stringify(input);
-      if(dryRun.current?.signature!==signature)dryRun.current={signature,key:crypto.randomUUID()};
+      if(dryRun.current?.signature!==signature)dryRun.current={signature,key:newJobKey()};
       const job=await api.submit(input,dryRun.current.key,csrf,signal);
       dryRun.current=null;
       if(!signal.aborted)openJob(job);
@@ -108,10 +110,27 @@ export function Transformation({locale,t,csrf,recheck,authBusy}:{locale:Locale;t
   }
 
   function startWrite(preview:ConsoleJob){
+    if(canWriteReviewedProducts(preview)){
+      void mutate(async signal=>{
+        const job=await api.writeReviewedProducts(preview,csrf,signal);
+        if(!signal.aborted)openJob(job);
+      });
+      return;
+    }
     const input=reviewedWrite(preview);
     if(!input)return;
     void mutate(async signal=>{
       const job=await api.submit(input,`write-${preview.id}`,csrf,signal);
+      if(!signal.aborted)openJob(job);
+    });
+  }
+
+  function previewEmbeddings(ids:number[]){
+    void mutate(async signal=>{
+      const signature=JSON.stringify(ids);
+      if(dryRun.current?.signature!==signature)dryRun.current={signature,key:newJobKey()};
+      const job=await api.previewProducts(ids,dryRun.current.key,csrf,signal);
+      dryRun.current=null;
       if(!signal.aborted)openJob(job);
     });
   }
@@ -131,9 +150,10 @@ export function Transformation({locale,t,csrf,recheck,authBusy}:{locale:Locale;t
         {t(tabs[step])}
       </Link>)}
     </nav>
-    {showJobs && error && <p role="alert" className="auth-error">{t(error)}</p>}
-    {showJobs && sending && <p role="status">{t("jobSending")}</p>}
-    {location.step==="readiness" && <ProductReadiness t={t} locale={locale} recheck={recheck}/>}
+    {(showJobs || location.step==="readiness") && error && <p role="alert" className="auth-error">{t(error)}</p>}
+    {(showJobs || location.step==="readiness") && sending && <p role="status">{t("jobSending")}</p>}
+    {location.step==="readiness" && <ProductReadiness t={t} locale={locale} recheck={recheck}
+      csrf={csrf} authBusy={busy} previewEmbeddings={previewEmbeddings}/>}
     <div hidden={location.step!=="sync"}><PriceSyncPanel {...reviewProps}/></div>
     <div hidden={location.step!=="transform"}><DocumentTransformPanel {...reviewProps}/></div>
     {location.step==="embeddings"?<EmbeddingForm t={t} busy={busy} submit={submitDryRun}

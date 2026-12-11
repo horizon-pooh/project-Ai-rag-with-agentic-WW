@@ -1,7 +1,7 @@
 import {createHash} from "node:crypto";
 import type {EmbeddingBackfillRepository} from "../repositories/embedding-backfill.repository.js";
 import {EmbeddingError,type EmbeddingProfile,type EmbeddingResult} from "./embedding.types.js";
-import {validateBackfillOptions,type BackfillOptions,type SourceDocument} from "./backfill.types.js";
+import {validateBackfillOptions,type BackfillOptions,type SourceDocument,type ReviewedProduct} from "./backfill.types.js";
 export interface BackfillProvider {
  inspect(input:{texts:readonly string[];purpose:"document";signal?:AbortSignal}):Promise<{tokenCounts:number[];configurationHash:string;embeddingCalls:0}>;
  embed(input:{texts:readonly string[];purpose:"document";signal?:AbortSignal}):Promise<EmbeddingResult>;
@@ -23,7 +23,7 @@ export function retryDelay(error:unknown,attempt:number,maxAttempts:number):numb
 }
 export async function runEmbeddingBackfill(input:{repo:EmbeddingBackfillRepository;provider:BackfillProvider;profile:EmbeddingProfile;
  configurationHash:string;artifactSha256:string;options:BackfillOptions;write:boolean;signal?:AbortSignal;
- durable?:DurableBackfill;deadlineMs?:number}) {
+ durable?:DurableBackfill;deadlineMs?:number;products?:ReviewedProduct[]}) {
  const {repo,provider,profile,options:o}=input;validateBackfillOptions(o);
  if(input.write && o.limit>1000)throw new Error("Write run limited to1000 documents; use repeated resumable runs");
  await repo.assertModel(o.modelId,profile,input.artifactSha256);
@@ -59,7 +59,7 @@ export async function runEmbeddingBackfill(input:{repo:EmbeddingBackfillReposito
   while(!done && report.scanned<o.limit) {
     if(stopped()){report.stopped=stopReason();break;}
     const eligibleOnly=input.write || input.durable!==undefined;
-    const docs=await repo.page(o.kind,after,Math.min(100,o.limit-report.scanned),eligibleOnly?o.modelId:null,o.maxAttempts);
+     const docs=await repo.page(o.kind,after,Math.min(100,o.limit-report.scanned),eligibleOnly?o.modelId:null,o.maxAttempts,input.products);
     if(!docs.length)break;
     for(const doc of docs){
      if(processed)await flush();

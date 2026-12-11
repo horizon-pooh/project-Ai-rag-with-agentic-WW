@@ -2,7 +2,7 @@ import {randomUUID} from "node:crypto";
 import type {PoolClient} from "pg";
 import {embeddingConfigurationHash} from "../config/embedding.config.js";
 import type {EmbeddingProfile} from "../embeddings/embedding.types.js";
-import {verifiedModelSettings,type DocumentKind,type SourceDocument,type ClaimedDocument} from "../embeddings/backfill.types.js";
+import {verifiedModelSettings,type DocumentKind,type SourceDocument,type ClaimedDocument,type ReviewedProduct} from "../embeddings/backfill.types.js";
 type Database=Pick<PoolClient,"query">;
 // Identifiers come only from this closed map. All caller values remain SQL parameters.
 const schema={
@@ -23,15 +23,20 @@ export class EmbeddingBackfillRepository {
   if(r.rows.length!==1)throw new Error("Selected active model does not match verified profile/artifact");
   this.selected={id:modelId,signature:JSON.stringify([profile.provider,profile.model,profile.dimensions,profile.distanceMetric,verifiedModelSettings(profile,embeddingConfigurationHash(profile),sha)])};
  }
- async page(kind:DocumentKind,after:string|null,limit:number,modelId:string|null=null,maxAttempts=3):Promise<SourceDocument[]> {
+  async page(kind:DocumentKind,after:string|null,limit:number,modelId:string|null=null,maxAttempts=3,products?:ReviewedProduct[]):Promise<SourceDocument[]> {
   if(!Number.isInteger(limit) || limit<1 || limit>200)throw new Error("Invalid source page bound");
   const s=schema[kind];return (await this.db.query<SourceDocument>(`SELECT d.${s.key}::text AS id,d.embedding_text AS text,d.${s.hash} AS hash,d.template_version AS template
    FROM ${s.documents} d LEFT JOIN ${s.vectors} e ON e.${s.key}=d.${s.key} AND e.model_id=$3
    WHERE ${s.scope} AND ($3::text IS NULL OR e.model_id IS NULL OR ((e.lease_until IS NULL OR e.lease_until<=clock_timestamp()) AND
     (e.${s.storedHash} IS DISTINCT FROM d.${s.hash} OR e.template_version IS DISTINCT FROM d.template_version OR
     ((e.status IN ('pending','stale') OR (e.status='failed' AND e.next_retry_at IS NOT NULL)) AND e.attempt_count<$4 AND (e.next_retry_at IS NULL OR e.next_retry_at<=clock_timestamp())))))
-   AND ($1::${kind==="product"?"integer":"text"} IS NULL OR d.${s.key}>$1::${kind==="product"?"integer":"text"})
-   ORDER BY d.${s.key} LIMIT $2`,[after,limit,modelId,maxAttempts])).rows;
+    AND ($1::${kind==="product"?"integer":"text"} IS NULL OR d.${s.key}>$1::${kind==="product"?"integer":"text"})
+    AND ($5::jsonb IS NULL OR EXISTS (
+      SELECT 1 FROM jsonb_to_recordset($5::jsonb) AS reviewed(article_id text,fingerprint text)
+      WHERE reviewed.article_id=d.${s.key}::text AND
+        reviewed.fingerprint=encode(sha256(convert_to(d.${s.hash}||':'||d.template_version,'UTF8')),'hex')
+    ))
+    ORDER BY d.${s.key} LIMIT $2`,[after,limit,modelId,maxAttempts,products?JSON.stringify(products):null])).rows;
  }
  /** One atomic upsert acquires a bounded lease; no transaction survives the HTTP call. */
  async claim(kind:DocumentKind,doc:SourceDocument,modelId:string,maxAttempts:number,leaseSeconds:number):Promise<ClaimedDocument|null> {

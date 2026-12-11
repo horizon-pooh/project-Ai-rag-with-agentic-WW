@@ -74,6 +74,19 @@ function useCatalogReview<T extends Review>(mode:Operation,{csrf,recheck,authBus
   return {review,receipt,expired,pending,error,busy:authBusy || pending!==null,invalidate,preview,apply};
 }
 
+export function useReadinessDocumentReview(props:Props){
+  const tool=useCatalogReview<DocumentPreview>("transform",props);
+  return {...tool,previewSelected:(ids:number[])=>tool.preview(signal=>api.previewDocuments(ids,props.csrf,signal,true))};
+}
+
+export function ReadinessDocumentReview({tool,t,locale}:{
+  tool:ReturnType<typeof useReadinessDocumentReview>;t:Translate;locale:Locale;
+}){
+  return <ReviewPanel {...tool} t={t} locale={locale} action="transformApply">
+    {tool.review && <DocumentDiff preview={tool.review} t={t}/>}
+  </ReviewPanel>;
+}
+
 function ReviewPanel({review,receipt,error,expired,pending,busy,apply,locale,t,action,children}:{
   review:Review|null;receipt:Receipt|null;error:MessageKey|null;expired:boolean;pending:Pending|null;
   busy:boolean;apply:()=>void;locale:Locale;t:Translate;action:"syncApply"|"transformApply";children:ReactNode;

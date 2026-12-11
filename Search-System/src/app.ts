@@ -100,7 +100,8 @@ export function buildApp(options:AppOptions={}) {
       configuration:configuration?{
         repository:configuration,runtime:configured.effective,instance:configured.instance,canActivate:runtime.canActivate,
       }:undefined,
-    catalogInspection:{reader:options.consoleCatalog??configured.catalogReader,deadlineMs},
+     catalogInspection:{reader:options.consoleCatalog??configured.catalogReader,deadlineMs,
+       selectedEmbeddingEnabled:env.CONSOLE_EMBEDDING_ENABLED==="true"},
     playground:{service:configured.service,deadlineMs,telemetry},
    readiness:()=>({catalog:catalog(),console:consoleDatabase(),embedding:embedding()})});
    if(consoleAuth && (options.consoleWebDirectory || env.CONSOLE_WEB_ENABLED==="true"))

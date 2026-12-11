@@ -101,7 +101,7 @@ type ConsoleOptions=ConsoleAuthOptions & {
   documentTransform?:DocumentTransformRepository;
   aliases?:ConsoleAliasRepository;
   configuration?:ConsoleConfigurationOptions;
-  catalogInspection:{reader?:ConsoleCatalogReader;deadlineMs:number};
+  catalogInspection:{reader?:ConsoleCatalogReader;deadlineMs:number;selectedEmbeddingEnabled?:boolean};
   playground:{service:ToolApiService|null;deadlineMs:number;telemetry?:SearchTelemetry};
 };
 export const consoleAuthPlugin:FastifyPluginAsync<ConsoleOptions>=async(app,{
@@ -130,8 +130,11 @@ export const consoleAuthPlugin:FastifyPluginAsync<ConsoleOptions>=async(app,{
     app.log.error({request_id:request.id,code:databaseErrorCode(error)},"Console request failed");
     return errorResponse(request,reply,503,"console_unavailable");
   });
-  app.register(consoleCatalogPlugin,{prefix:"/catalog",...catalogInspection,authorize:authenticated});
-  app.register(consoleJobsPlugin,{prefix:"/jobs",jobs,origin:config.origin,authorize:authenticated});
+  const productSelection=jobs && catalogInspection.selectedEmbeddingEnabled && catalogInspection.reader ?
+    {reader:catalogInspection.reader,deadlineMs:catalogInspection.deadlineMs}:undefined;
+  app.register(consoleCatalogPlugin,{prefix:"/catalog",...catalogInspection,authorize:authenticated,
+    actions:{documents:!!documentTransform,embeddings:!!productSelection}});
+  app.register(consoleJobsPlugin,{prefix:"/jobs",jobs,origin:config.origin,authorize:authenticated,productSelection});
   app.register(consolePriceSyncPlugin,{prefix:"/sync/prices",priceSync,origin:config.origin,authorize:authenticated});
   app.register(consoleDocumentTransformPlugin,{prefix:"/transform/documents",documentTransform,origin:config.origin,authorize:authenticated});
   app.register(consoleAliasesPlugin,{prefix:"/aliases",aliases,origin:config.origin,authorize:authenticated});

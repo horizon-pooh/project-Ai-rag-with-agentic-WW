@@ -193,6 +193,9 @@ svg { flex: none; }
 .product-readiness-states .button { display: grid; align-content: start; justify-content: stretch; gap: 8px; padding: 14px; white-space: normal; }
 .product-readiness-states .button[aria-current="page"] { background: var(--selected); }
 .product-readiness-states strong { font-size: 1.4rem; }
+.product-readiness-row { display: flex; align-items: center; gap: 10px; }
+.product-readiness-row .log-row { flex: 1; min-width: 0; }
+.readiness-article { margin-inline-start: 8px; }
 .catalog-filters .catalog-check { display: flex; align-items: center; align-self: end; min-height: 44px; gap: 8px; }
 .catalog-check input { width: 20px; height: 20px; min-height: 0; }
 .catalog-row { grid-template-columns: minmax(0,1.4fr) minmax(0,1fr); }

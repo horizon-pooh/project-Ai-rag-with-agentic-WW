@@ -2,6 +2,8 @@ import {readCatalogTransaction} from "../database/catalog-transaction.js";
 import type {SearchExecution} from "../runtime/search-deadline.js";
 import type {CatalogClient,CatalogPool,ProductReadinessState} from "../types/catalog-read.types.js";
 import {createProductFactsRepository} from "./product-facts.repository.js";
+import {reviewedProductLimit,type ReviewedProduct} from "../embeddings/backfill.types.js";
+import type {EmbeddingJobOptions} from "./console-jobs.repository.js";
 
 export interface ProductListQuery {
   q?:string;category_id?:string;include_descendants?:boolean;brand_id?:string;
@@ -28,6 +30,20 @@ export function createConsoleCatalogReader(pool:CatalogPool,verify:(client:Catal
   const read=<T>(execution:SearchExecution,action:(client:CatalogClient)=>Promise<T>)=>
     readCatalogTransaction(pool,async client=>{await verify(client);return action(client);},execution);
   return {
+    reviewProductEmbeddings(ids:readonly number[],execution:SearchExecution):Promise<EmbeddingJobOptions|null> {
+      const profile=profiles.product;
+      if(!profile || !ids.length || ids.length>reviewedProductLimit)return Promise.resolve(null);
+      return read(execution,async client=>{
+        const {rows:products}=await client.query<ReviewedProduct>(`
+          SELECT p.id AS article_id,encode(sha256(convert_to(d.content_hash||':'||d.template_version,'UTF8')),'hex') AS fingerprint
+          FROM public.products p JOIN public.product_search_documents d ON d.product_id=p.id
+          WHERE p.status='published' AND p.id=ANY($1::integer[]) AND d.embedding_text ~ '[^[:space:]]'
+          ORDER BY p.id`,[ids]);
+        if(products.length!==ids.length)return null;
+        return {mode:"dry_run",model_id:profile.modelId,configuration_hash:profile.configurationHash,
+          artifact_sha256:profile.artifactSha256,max_documents:ids.length,max_tokens:100_000,max_seconds:120,products};
+      });
+    },
     productReadiness(state:ProductReadinessState,after:number,limit:number,execution:SearchExecution) {
       const profile=profiles.product;
       if(!profile)return Promise.resolve({model_status:"not_configured",counts:null,items:[],next_after:null});

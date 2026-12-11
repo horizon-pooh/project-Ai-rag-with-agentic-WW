@@ -18,6 +18,7 @@ import {validateBackfillOptions,type BackfillOptions} from "../src/embeddings/ba
 import {createLlamaEmbeddingProvider} from "../src/embeddings/llama-embedding.provider.js";
 import {createConsoleEmbeddingJob} from "../src/runtime/console-embedding-job.js";
 import type {JobHandler} from "../src/runtime/console-job-worker.js";
+import {selectedEmbeddingKind} from "../src/repositories/console-jobs.repository.js";
 const profile:EmbeddingProfile={provider:"llama_cpp",model:"fixture-local",dimensions:3,distanceMetric:"cosine",version:"fixture-v1",pooling:"last",normalization:"server_l2",contextTokens:2048,runtimeVersion:"fixture-build",artifact:"fixture.gguf",query:{prefix:""},document:{prefix:""}};
 const sha="b".repeat(64),hash=embeddingConfigurationHash(profile);
 const options=(patch:Partial<BackfillOptions>={}):BackfillOptions=>({kind:"category",modelId:"EM0001",limit:3,maxTokens:10000,maxSeconds:30,maxAttempts:3,leaseSeconds:120,...patch});
@@ -136,13 +137,13 @@ test("backfill uses existing storage, exact registry and fenced resumable publis
    finally{await db.query("UPDATE products SET status='published' WHERE id=$1",[Number(d.id)]);}
    });
    const jobInput=(mode:"dry_run"|"write"):Parameters<JobHandler>[0]["job"]=>({
-     id:"fixture",attempt:1,scope:"categories",checkpoint:null,configuration_version:null,
+      id:"fixture",kind:"embedding",attempt:1,scope:"categories",checkpoint:null,configuration_version:null,
     options:{mode,model_id:"EM0001",configuration_hash:hash,artifact_sha256:sha,max_documents:2,max_tokens:11,max_seconds:30},
    });
    const adapter=(provider:BackfillProvider)=>createConsoleEmbeddingJob({
     repo,provider,profile,artifactSha256:sha,checkDatabase:async()=>{},
    });
-   await t.test("Console dry run previews eligible documents within budget without a catalog mutation",async()=>{
+    await t.test("Console dry run previews eligible documents within budget without a catalog mutation",async()=>{
     await clear();
     const job=jobInput("dry_run"),p=fakeProvider(),signal=new AbortController().signal;
     await worker(()=>adapter(p)({job,signal,async save(value){job.checkpoint=value;}}));
@@ -150,7 +151,30 @@ test("backfill uses existing storage, exact registry and fenced resumable publis
     assert.equal(job.checkpoint?.stopped,"token_budget");
     assert.match(String(job.checkpoint?.after),/^[A-Z]{2}\d{4}$/);
     assert.equal((await db.query<{n:number}>("SELECT count(*)::integer n FROM category_embeddings")).rows[0]!.n,0);
-   });
+    });
+    await t.test("selected product jobs never write an unreviewed or changed source",async()=>{
+     await clear();
+     const {rows:products}=await db.query<{article_id:number;fingerprint:string}>(`
+       SELECT product_id AS article_id,encode(sha256(convert_to(content_hash||':'||template_version,'UTF8')),'hex') AS fingerprint
+       FROM product_search_documents WHERE product_id IN (100000,100006) ORDER BY product_id`);
+     const makeJob=(mode:"dry_run"|"write"):Parameters<JobHandler>[0]["job"]=>{
+       const job=jobInput(mode);
+       return {...job,kind:selectedEmbeddingKind,scope:"products",options:{...job.options!,products,max_tokens:100}};
+     };
+     const signal=new AbortController().signal,p=fakeProvider(),handler=adapter(p);
+     const preview=makeJob("dry_run");
+     await worker(()=>handler({job:preview,signal,async save(value){preview.checkpoint=value;}}));
+     assert.equal((preview.checkpoint?.progress as {eligible:number}).eligible,2);
+     assert.equal(p.calls,0);
+     const write=makeJob("write");
+     const before=(await db.query<{template_version:string}>("SELECT template_version FROM product_search_documents WHERE product_id=100006")).rows[0]!;
+     await db.exec("UPDATE product_search_documents SET template_version='changed-after-review' WHERE product_id=100006");
+     try {
+      await worker(()=>handler({job:write,signal,async save(value){write.checkpoint=value;}}));
+      assert.equal(p.calls,1);
+      assert.deepEqual((await db.query("SELECT product_id FROM product_embeddings ORDER BY product_id")).rows,[{product_id:100000}]);
+     } finally {await db.query("UPDATE product_search_documents SET template_version=$1 WHERE product_id=100006",[before.template_version]);}
+    });
    await t.test("Console reconciles a committed vector after checkpoint failure without spending tokens twice",async()=>{
     await clear();
     const job=jobInput("write"),p=fakeProvider(),signal=new AbortController().signal;

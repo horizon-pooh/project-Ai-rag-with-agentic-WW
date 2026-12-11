@@ -78,7 +78,8 @@ Commit 30–63 ด้านล่างเป็นเลขชุดงาน�
 | 62 | Full stack · 59–61 | E2E เทียบ scope 34 ข้อ ไทย/อังกฤษ keyboard/mobile และ failure recovery · [push แล้ว `1eca698`](../progress/commit-62.md) | ตรวจ Browser → API → PostgreSQL → worker → Browser ในเครื่อง ระบุข้อจำกัดของ source/โมเดลจริงและ deployment รายข้อ |
 | 63 | เอกสาร/ส่งมอบ · 62 | คู่มือไทย การเปิดระบบ สาธิต backup/restore/rollback และรายงานอาจารย์ · [push แล้ว `97535e7`](../progress/commit-63.md) | ซ้อมกู้ฐานแยกและย้อนรุ่น backend ตรวจผลตามหลักฐาน ต้องได้รับอนุมัติก่อน production cutover |
 | 64 | ปรับก่อนส่งขึ้น server · 63 | รวม `.env` และจัดโครงสร้าง Frontend · [ผลตรวจ](../progress/commit-64.md) | ใช้แม่แบบเดียวทั้งเครื่องพัฒนาและ BPLUTONIX; สร้าง mount แยกตาม role และคงเส้นทางหน้าเดิม |
-| 65 | Full stack · 64 | ตรวจความพร้อมของสินค้าจากหน้า Transformation · [ผลตรวจ](../progress/commit-65.md) | แสดง 4 สถานะและรายชื่อจากแค็ตตาล็อกในโหมดอ่านอย่างเดียว |
+| 65 | Full stack · 64 | ตรวจความพร้อมของสินค้าจากหน้า Transformation · [push แล้ว `8a96572`](../progress/commit-65.md) | แสดง 4 สถานะและรายชื่อจากแค็ตตาล็อกในโหมดอ่านอย่างเดียว |
+| 66 | Full stack · 65 | เลือกจากรายการ → ตรวจตัวอย่าง → ยืนยัน · [พร้อม review](../progress/commit-66.md) | เลือกโมเดลอัตโนมัติ เขียนเวกเตอร์เฉพาะชุดที่ผ่าน dry-run และตรวจ Transform บนฐานสาธิต |
 
 ## ตารางเทียบเลข Backend แผนเดิม
 

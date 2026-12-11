@@ -126,8 +126,10 @@ export function createConsoleTransformationApi(fetcher:typeof fetch=fetch) {
       });
       return {...previewDetails(body,requestId),changes,changed:changes.filter(item=>item.price!==item.previous_price).length};
     },
-    async previewDocuments(ids:number[],csrf:string,signal:AbortSignal) {
-      const {body,requestId}=await post("transform","preview",{article_ids:ids},csrf,signal);
+    async previewDocuments(ids:number[],csrf:string,signal:AbortSignal,onlyMissing=false) {
+      const {body,requestId}=await post("transform","preview",{
+        article_ids:ids,...(onlyMissing?{only_missing:true}:{}),
+      },csrf,signal);
       if(!Array.isArray(body.items) || body.items.length!==ids.length)throw new Error("Invalid document preview");
       const items=body.items.map(transformItem);
       const returned=new Set(items.map(item=>item.id));

@@ -17,7 +17,8 @@ const envelope=(request:FastifyRequest,status:string)=>({version:"1",request_id:
 
 export const consoleCatalogPlugin:FastifyPluginAsync<{
   reader?:ConsoleCatalogReader;authorize:(request:FastifyRequest)=>Promise<unknown>;deadlineMs:number;
-}>=async(app,{reader,authorize,deadlineMs})=>{
+  actions:{documents:boolean;embeddings:boolean};
+}>=async(app,{reader,authorize,deadlineMs,actions})=>{
   app.addHook("onRequest",async(request,reply)=>{
     if(!await authorize(request))return reply.code(401).send(envelope(request,"unauthorized"));
   });
@@ -53,7 +54,9 @@ export const consoleCatalogPlugin:FastifyPluginAsync<{
     schema:{querystring:productReadinessQuery,response:{200:productReadinessResponse,...catalogErrors}},
   },(request,reply)=>{
     const {state="document_missing",after="99999",limit="25"}=request.query;
-    return respond(request,reply,(db,execution)=>db.productReadiness(state,Number(after),Number(limit),execution));
+    return respond(request,reply,async(db,execution)=>({
+      ...await db.productReadiness(state,Number(after),Number(limit),execution),actions,
+    }));
   });
 
   app.get<{Params:{article_id:string}}>("/products/:article_id",{schema:{params:catalogProductParams,querystring:catalogEmptyQuery,

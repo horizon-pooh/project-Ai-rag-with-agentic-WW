@@ -41,9 +41,10 @@ export const consoleDocumentTransformPlugin:FastifyPluginAsync<{
     if(!documentTransform)return reply.code(503).send(envelopeFor(request,"console_unavailable"));
   });
 
-  app.post<{Body:{article_ids:number[]}}>("/preview",{bodyLimit:1024,schema:{
+  app.post<{Body:{article_ids:number[];only_missing?:boolean}}>("/preview",{bodyLimit:1024,schema:{
     querystring:objectSchema({}),
-    body:objectSchema({article_ids:{type:"array",minItems:1,maxItems:10,uniqueItems:true,items:articleId}}),
+    body:objectSchema({article_ids:{type:"array",minItems:1,maxItems:10,uniqueItems:true,items:articleId},
+      only_missing:{type:"boolean"}},["article_ids"]),
     response:{200:objectSchema({...envelope,preview_token:previewTokenSchema,expires_at:{type:"string",format:"date-time"},
       mapping:objectSchema({embedding_fields:texts,keyword_only_fields:texts,alias_source:{const:documentMapping.alias_source},
         administrator_alias_source:{const:documentMapping.administrator_alias_source}}),
@@ -54,6 +55,8 @@ export const consoleDocumentTransformPlugin:FastifyPluginAsync<{
   }},async(request,reply)=>{
     try {
       const {beforeFingerprint,outputFingerprint,items,mapping}=await documentTransform!.preview(request.body.article_ids);
+      if(request.body.only_missing && items.some(item=>item.before?.embedding_text.trim()))
+        return reply.code(409).send(envelopeFor(request,"preview_conflict"));
       const expiresAt=Date.now()+previewLifetimeMs;
       const ids=items.map(item=>item.raw.article_id);
       return reply.send({...envelopeFor(request,"ok"),items,mapping,expires_at:new Date(expiresAt).toISOString(),

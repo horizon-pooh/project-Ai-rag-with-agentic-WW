@@ -1,8 +1,9 @@
 import {embeddingConfigurationHash} from "../config/embedding.config.js";
 import {runEmbeddingBackfill,type BackfillProgress,type BackfillProvider} from "../embeddings/backfill.runner.js";
 import type {EmbeddingProfile} from "../embeddings/embedding.types.js";
-import type {SourceDocument} from "../embeddings/backfill.types.js";
+import {reviewedProductLimit,type SourceDocument} from "../embeddings/backfill.types.js";
 import type {EmbeddingBackfillRepository} from "../repositories/embedding-backfill.repository.js";
+import {selectedEmbeddingKind} from "../repositories/console-jobs.repository.js";
 import type {JobHandler} from "./console-job-worker.js";
 
 type Reservation=Pick<SourceDocument,"id"|"hash"|"template">;
@@ -36,6 +37,13 @@ export function createConsoleEmbeddingJob(input:{
     if(!options || options.configuration_hash!==configurationHash || options.artifact_sha256!==artifactSha256)
       throw new Error("Embedding job profile does not match worker");
     const kind=job.scope==="products"?"product":"category";
+    const products=options.products;
+    if((job.kind===selectedEmbeddingKind)!==(products!==undefined))throw new Error("Reviewed selection does not match job kind");
+    if(job.kind===selectedEmbeddingKind && (kind!=="product" || !Array.isArray(products) || !products.length ||
+      products.length>reviewedProductLimit || products.length!==options.max_documents ||
+      products.some(item=>!Number.isInteger(item.article_id) || item.article_id<100000 || item.article_id>199999 ||
+        !/^[a-f0-9]{64}$/.test(item.fingerprint)) || new Set(products.map(item=>item.article_id)).size!==products.length))
+      throw new Error("Invalid reviewed product selection");
     const modelId=options.model_id;
     // Checkpoints are only authored by this handler, with no document text or vectors.
     let checkpoint=(job.checkpoint as EmbeddingCheckpoint|null)??{
@@ -71,7 +79,7 @@ export function createConsoleEmbeddingJob(input:{
 
     const report=await runEmbeddingBackfill({
       repo,provider,profile,configurationHash,artifactSha256,signal,deadlineMs:checkpoint.deadline_ms,
-      write:options.mode==="write",options:{kind,modelId,limit,maxTokens,maxSeconds:options.max_seconds,
+       write:options.mode==="write",products,options:{kind,modelId,limit,maxTokens,maxSeconds:options.max_seconds,
         after:checkpoint.after,maxAttempts:3,leaseSeconds:120},
       durable:{
         async reserve({id,hash,template},progress){

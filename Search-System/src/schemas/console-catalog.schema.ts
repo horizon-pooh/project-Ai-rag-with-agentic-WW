@@ -21,6 +21,7 @@ export const catalogCategoryParams=objectSchema({category_id:category});
 export const productReadinessQuery=objectSchema({state:{enum:productReadinessStates},after:articleText,limit:pageLimit},[]);
 export const productReadinessResponse=objectSchema({...ok,
   model_status:{enum:["configured","not_configured","model_unavailable"]},
+  actions:objectSchema({documents:bool,embeddings:bool}),
   counts:nullable(objectSchema({document_missing:count,embedding_missing:count,stale:count,ready:count})),
   items:{type:"array",items:objectSchema({article_id:article,name_th:text,name_en:nullable(text),category_id:category})},
   next_after:nullable(article),

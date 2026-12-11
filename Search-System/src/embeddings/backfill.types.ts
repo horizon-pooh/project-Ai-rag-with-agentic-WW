@@ -1,6 +1,8 @@
 import type {EmbeddingProfile} from "./embedding.types.js";
 export type DocumentKind = "category" | "product";
 export interface SourceDocument { id:string; text:string; hash:string; template:string }
+export interface ReviewedProduct {article_id:number; fingerprint:string}
+export const reviewedProductLimit=10;
 export interface ClaimedDocument extends SourceDocument { lease:string; attempt:number }
 export interface BackfillOptions {
  kind:DocumentKind; modelId:string; limit:number; maxTokens:number; maxSeconds:number;

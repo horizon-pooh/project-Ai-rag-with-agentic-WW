@@ -7,7 +7,7 @@ import {databaseErrorCode} from "../database/postgres.js";
 import {readBackfillProfile} from "../embeddings/backfill.cli.js";
 import {loadConsoleContainerEnvironment} from "../deployment/console-container-config.js";
 import {createLlamaEmbeddingProvider} from "../embeddings/llama-embedding.provider.js";
-import {createWorkerJobs} from "../repositories/console-jobs.repository.js";
+import {createWorkerJobs,selectedEmbeddingKind} from "../repositories/console-jobs.repository.js";
 import {EmbeddingBackfillRepository} from "../repositories/embedding-backfill.repository.js";
 import {runConsoleWorker,verifyJob,type JobHandler} from "../runtime/console-job-worker.js";
 import {createConsoleEmbeddingJob} from "../runtime/console-embedding-job.js";
@@ -30,11 +30,13 @@ try {
       const config=readBackfillProfile(values);
       const database=createEmbeddingWorkerDatabase(readEmbeddingWorkerConfig(values),reportCode);
       catalog=database;
-      handlers.set("embedding",createConsoleEmbeddingJob({
+      const embedding=createConsoleEmbeddingJob({
         repo:new EmbeddingBackfillRepository(database.pool),checkDatabase:()=>database.check(),
         provider:createLlamaEmbeddingProvider({...config,bounds:{...config.bounds,maxAttempts:1}}),
         profile:config.profile,artifactSha256:config.sha,
-      }));
+      });
+      handlers.set("embedding",embedding);
+      handlers.set(selectedEmbeddingKind,embedding);
     }
     await runConsoleWorker(createWorkerJobs(db),handlers,stop.signal,error=>reportCode(databaseErrorCode(error)),{
       beforeClaim:()=>acknowledgeWorkerConfiguration(db),

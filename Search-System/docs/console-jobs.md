@@ -29,6 +29,10 @@
 
 Dry-run และ write ใช้ Job ID และ idempotency key แยกกัน การเปลี่ยน options กับ key เดิมได้ `409` ทั้งคู่เลือกเอกสารที่ backfill ได้ ณ เวลารัน; scope `products` อ่านเฉพาะสินค้าที่ published
 
+จาก **Transformation → ความพร้อมของสินค้า** เลือกได้สูงสุด 10 รายการโดยไม่ต้องกรอกโปรไฟล์ `POST /jobs/product-preview` รับ `article_ids` และสร้าง dry-run จากโปรไฟล์สินค้าที่ Search ใช้อยู่ เมื่อทุกเอกสารผ่าน dry-run เจ้าของงานยืนยันด้วย `POST /jobs/:id/write-reviewed-products` ระบบใช้รายการและรุ่นเอกสารจากงานเดิม รายการที่เปลี่ยนก่อนเขียนจะถูกข้าม คิวชนิดใหม่นี้ใช้ worker รุ่นที่รองรับเท่านั้น
+
+เปิดปุ่มเลือกงานนี้ด้วย `CONSOLE_EMBEDDING_ENABLED=true` ทั้งฝั่ง Console API และ worker ตามสิทธิ์ของแต่ละบริการ การอ่านแค็ตตาล็อกและเรียกโมเดลเพื่อค้นหาอย่างเดียวไม่เปิดการเขียนเวกเตอร์
+
 `checkpoint` แสดง cursor (`after`), `progress`, deadline และเหตุผลที่จบรอบ (`stopped`) งบเอกสารและโทเคนสะสมข้าม attempts; เวลานับจาก attempt แรกและรวมเวลาหยุดระหว่าง attempts คำสั่งฐานข้อมูลที่เริ่มไปแล้วอาจจบหลัง deadline ตาม statement timeout ของ connection
 
 ก่อนเขียน worker บันทึกงบและเอกสารที่กำลังทำ (`pending`) เมื่อ Resume หรือ Retry ถ้าเวกเตอร์ที่ commit แล้วตรงกับ source hash, template และ active profile จะนับเป็น `ready` โดยไม่เรียกโมเดลซ้ำ ถ้ายืนยันไม่ได้จะนับ `unconfirmed` และทำเอกสารถัดไปโดยคงงบที่ใช้ไป งานใหม่สามารถเลือกเอกสารที่ยังเข้าหลักเกณฑ์ backfill ได้
