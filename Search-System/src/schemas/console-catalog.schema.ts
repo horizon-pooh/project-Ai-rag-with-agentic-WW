@@ -1,6 +1,7 @@
 import {nullable,objectSchema,nonBlankText} from "./contract-schema.helpers.js";
 import {consoleEnvelope} from "./console-telemetry.schema.js";
 import {detailsResponseSchema} from "./tool-http.schema.js";
+import {productReadinessStates} from "../types/catalog-read.types.js";
 
 const text={type:"string"},count={type:"integer",minimum:0},bool={type:"boolean"};
 const article={type:"integer",minimum:100000,maximum:199999};
@@ -17,6 +18,13 @@ const categoryItem={id:category,parent_id:nullable(category),level:{type:"intege
 export const catalogEmptyQuery=objectSchema({});
 export const catalogProductParams=objectSchema({article_id:articleText});
 export const catalogCategoryParams=objectSchema({category_id:category});
+export const productReadinessQuery=objectSchema({state:{enum:productReadinessStates},after:articleText,limit:pageLimit},[]);
+export const productReadinessResponse=objectSchema({...ok,
+  model_status:{enum:["configured","not_configured","model_unavailable"]},
+  counts:nullable(objectSchema({document_missing:count,embedding_missing:count,stale:count,ready:count})),
+  items:{type:"array",items:objectSchema({article_id:article,name_th:text,name_en:nullable(text),category_id:category})},
+  next_after:nullable(article),
+});
 export const productListQuery=objectSchema({
   q:nonBlankText(100),category_id:category,brand_id:brand,include_descendants:{enum:["true","false"]},
   min_price:decimal,max_price:decimal,after:articleText,limit:pageLimit,

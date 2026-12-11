@@ -7,10 +7,11 @@ import {budgets,createConsoleJobsApi,JobActionError,jobScopes,modelIdPattern,rev
 import {EmbeddingSettings,JobDetail,JobList,JobScopeLabel} from "./transformation-jobs.tsx";
 import {transformationHref,transformationLocation,transformationSteps} from "./transformation-location.ts";
 import {DocumentTransformPanel,PriceSyncPanel} from "./transformation-review.tsx";
+import {ProductReadiness} from "./product-readiness.tsx";
 import type {Locale,MessageKey,Translate} from "../../shared/i18n.ts";
 
 const api=createConsoleJobsApi();
-const tabs={jobs:"jobsTab",sync:"syncTab",transform:"transformTab",embeddings:"embeddingsTab"} as const;
+const tabs={readiness:"productReadinessTab",jobs:"jobsTab",sync:"syncTab",transform:"transformTab",embeddings:"embeddingsTab"} as const;
 const budgetFields=[
   {name:"max_documents",label:"jobMaxDocuments",initial:20},
   {name:"max_tokens",label:"jobMaxTokens",initial:10_000},
@@ -132,6 +133,7 @@ export function Transformation({locale,t,csrf,recheck,authBusy}:{locale:Locale;t
     </nav>
     {showJobs && error && <p role="alert" className="auth-error">{t(error)}</p>}
     {showJobs && sending && <p role="status">{t("jobSending")}</p>}
+    {location.step==="readiness" && <ProductReadiness t={t} locale={locale} recheck={recheck}/>}
     <div hidden={location.step!=="sync"}><PriceSyncPanel {...reviewProps}/></div>
     <div hidden={location.step!=="transform"}><DocumentTransformPanel {...reviewProps}/></div>
     {location.step==="embeddings"?<EmbeddingForm t={t} busy={busy} submit={submitDryRun}

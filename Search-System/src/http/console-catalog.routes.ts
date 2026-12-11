@@ -2,10 +2,11 @@ import type {FastifyPluginAsync,FastifyReply,FastifyRequest} from "fastify";
 import type {ConsoleCatalogReader} from "../repositories/console-catalog.repository.js";
 import type {SearchExecution} from "../runtime/search-deadline.js";
 import {databaseErrorCode} from "../database/postgres.js";
+import type {ProductReadinessState} from "../types/catalog-read.types.js";
 import {
   catalogCategoryParams,catalogCategoryResponse,catalogDocumentResponse,catalogEmbeddingResponse,
   catalogEmptyQuery,catalogErrors,catalogProductParams,catalogProductResponse,categoryListQuery,
-  categoryListResponse,productListQuery,productListResponse,
+  categoryListResponse,productListQuery,productListResponse,productReadinessQuery,productReadinessResponse,
 } from "../schemas/console-catalog.schema.js";
 import {executeSearchRequest} from "./search-execution.js";
 
@@ -47,6 +48,13 @@ export const consoleCatalogPlugin:FastifyPluginAsync<{
   app.get<{Querystring:CategoriesQuery}>("/categories",{schema:{querystring:categoryListQuery,
     response:{200:categoryListResponse,...catalogErrors}}},(request,reply)=>
     respond(request,reply,(db,execution)=>db.categories({...request.query,q:request.query.q?.trim(),limit:Number(request.query.limit??25)},execution)));
+
+  app.get<{Querystring:{state?:ProductReadinessState;after?:string;limit?:string}}>("/product-readiness",{
+    schema:{querystring:productReadinessQuery,response:{200:productReadinessResponse,...catalogErrors}},
+  },(request,reply)=>{
+    const {state="document_missing",after="99999",limit="25"}=request.query;
+    return respond(request,reply,(db,execution)=>db.productReadiness(state,Number(after),Number(limit),execution));
+  });
 
   app.get<{Params:{article_id:string}}>("/products/:article_id",{schema:{params:catalogProductParams,querystring:catalogEmptyQuery,
     response:{200:catalogProductResponse,...catalogErrors}}},(request,reply)=>respond(request,reply,async(db,execution)=>{

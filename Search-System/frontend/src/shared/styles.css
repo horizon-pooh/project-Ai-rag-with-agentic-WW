@@ -189,6 +189,10 @@ svg { flex: none; }
 .trace-table th[scope="row"] { font-weight: 600; }
 .log-meta code { overflow-wrap: anywhere; }
 .catalog-tabs .button[aria-current="page"] { background: var(--selected); }
+.product-readiness-states { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 190px),1fr)); gap: 10px; margin: 16px 0; }
+.product-readiness-states .button { display: grid; align-content: start; justify-content: stretch; gap: 8px; padding: 14px; white-space: normal; }
+.product-readiness-states .button[aria-current="page"] { background: var(--selected); }
+.product-readiness-states strong { font-size: 1.4rem; }
 .catalog-filters .catalog-check { display: flex; align-items: center; align-self: end; min-height: 44px; gap: 8px; }
 .catalog-check input { width: 20px; height: 20px; min-height: 0; }
 .catalog-row { grid-template-columns: minmax(0,1.4fr) minmax(0,1fr); }

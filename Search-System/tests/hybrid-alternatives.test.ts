@@ -197,11 +197,14 @@ test("hybrid alternatives คงข้อเท็จจริงและรว
    const n=(await db.query<{n:number}>("SELECT count(*)::integer n FROM product_embeddings")).rows[0]!.n;await applyMigrations(client,dir,"down");assert.equal((await db.query<{n:number}>("SELECT count(*)::integer n FROM product_embeddings")).rows[0]!.n,n);
    await reader(async()=>{const old=await db.query("SELECT catalog_search.search_products_hybrid_v1($1::text[],$2::jsonb,$3::extensions.vector,$4,$5,$6)",[["TV0108"],JSON.stringify(request()),"[1,0,0]","EM0001",hash,sha]);assert.equal(old.rows.length,1);});assert.deepEqual(await applyMigrations(client,dir,"up"),["0010_hybrid_alternatives"]);
   });
-  await t.test("Console catalog pagination, published scope, documents and embedding evidence use read-only access",async()=>{
-   const migration="0011_console_catalog_inspection";
-   await copyFile(resolve("migrations",`${migration}.sql`),join(dir,`${migration}.sql`));
-   assert.deepEqual(await applyMigrations(client,dir,"up"),[migration]);
-   assert.deepEqual(await applyMigrations(client,dir,"up"),[]);
+   await t.test("Console catalog and product readiness use published scope and read-only access",async()=>{
+    const migration="0011_console_catalog_inspection";
+    await copyFile(resolve("migrations",`${migration}.sql`),join(dir,`${migration}.sql`));
+    assert.deepEqual(await applyMigrations(client,dir,"up"),[migration]);
+    assert.deepEqual(await applyMigrations(client,dir,"up"),[]);
+    const readinessMigrations=["0012_administrator_aliases","0013_console_product_readiness"];
+    for(const name of readinessMigrations)await copyFile(resolve("migrations",`${name}.sql`),join(dir,`${name}.sql`));
+    assert.deepEqual(await applyMigrations(client,dir,"up"),readinessMigrations);
    await db.exec(`INSERT INTO category_embeddings(category_id,model_id,embedding,document_hash,template_version,status,embedded_at)
     SELECT category_id,'EM0001','[1,0,0]'::extensions.vector,source_hash,template_version,'ready',now()
     FROM category_search_documents WHERE category_id='TV0108'`);
@@ -270,14 +273,43 @@ test("hybrid alternatives คงข้อเท็จจริงและรว
      await assert.rejects(db.exec("SELECT embedding FROM public.product_embeddings"),{code:"42501"});
      await assert.rejects(db.exec("SELECT * FROM public.category_search_documents"),{code:"42501"});
     });
-    await db.exec("UPDATE product_search_documents SET template_version='changed' WHERE product_id=100000");
-    await reader(async()=>assert.equal((await ok("/products/100000/embedding")).embedding.status,"stale"));
-    await db.exec("UPDATE embedding_models SET is_active=false WHERE id='EM0001'");
-    await reader(async()=>assert.equal((await ok("/products/100000/embedding")).embedding.status,"model_unavailable"));
-    await db.exec("SET ROLE anon");
-    try {await assert.rejects(db.exec("SELECT catalog_search.inspect_category_document_v1('TV0108')"),{code:"42501"});}
-    finally {await db.exec("RESET ROLE");}
-    assert.deepEqual(await applyMigrations(client,dir,"down"),[migration]);
+     await db.exec("UPDATE product_search_documents SET template_version='changed' WHERE product_id=100000");
+     await reader(async()=>assert.equal((await ok("/products/100000/embedding")).embedding.status,"stale"));
+     await db.exec(`DELETE FROM product_embeddings WHERE product_id=100001;
+       DELETE FROM product_search_documents WHERE product_id=100002`);
+     const published=(await db.query<{n:number}>("SELECT count(*)::int AS n FROM products WHERE status='published'")).rows[0]!.n;
+     await reader(async()=>{
+      assert.equal((await get("/product-readiness",{})).statusCode,401);
+      assert.equal((await get("/product-readiness?state=draft")).statusCode,400);
+      const missing=await ok("/product-readiness");
+      assert.equal(missing.model_status,"configured");
+      assert.equal(Object.values(missing.counts as Record<string,number>).reduce((a,b)=>a+b,0),published);
+      for(const [page,id] of [[missing,100002],[await ok("/product-readiness?state=embedding_missing"),100001],
+       [await ok("/product-readiness?state=stale"),100000]] as const){
+       assert.ok(page.items.some((row:{article_id:number})=>row.article_id===id));
+       assert.deepEqual(Object.keys(page.items[0]).sort(),["article_id","category_id","name_en","name_th"]);
+      }
+      const first=await ok("/product-readiness?state=ready&limit=1");
+      const second=await ok(`/product-readiness?state=ready&limit=1&after=${first.next_after}`);
+      assert.equal(first.next_after,first.items[0].article_id);
+      assert.ok(second.items[0].article_id>first.next_after);
+      assert.deepEqual(second.counts,missing.counts);
+     });
+     await db.exec("UPDATE embedding_models SET is_active=false WHERE id='EM0001'");
+     await reader(async()=>{
+      assert.equal((await ok("/products/100000/embedding")).embedding.status,"model_unavailable");
+      const unavailable=await ok("/product-readiness");
+      assert.equal(unavailable.model_status,"model_unavailable");
+      assert.equal(unavailable.counts,null);
+     });
+     await db.exec("SET ROLE anon");
+     try {
+      await assert.rejects(db.exec("SELECT catalog_search.inspect_category_document_v1('TV0108')"),{code:"42501"});
+      await assert.rejects(db.exec("SELECT catalog_search.product_readiness_v1(NULL,NULL,NULL,NULL,'ready',99999,1)"),{code:"42501"});
+     }
+     finally {await db.exec("RESET ROLE");}
+     for(const name of [...readinessMigrations].reverse())assert.deepEqual(await applyMigrations(client,dir,"down"),[name]);
+     assert.deepEqual(await applyMigrations(client,dir,"down"),[migration]);
    } finally {await app.close();}
   });
  }finally{await db.close();await rm(dir,{recursive:true,force:true});}

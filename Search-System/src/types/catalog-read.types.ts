@@ -8,6 +8,8 @@ export interface CatalogClient {
   query<R extends QueryResultRow>(text:string,values?:unknown[]):Promise<QueryResult<R>>;
 }
 export type CatalogPool = Pick<Pool, "connect">;
+export const productReadinessStates=["document_missing","embedding_missing","stale","ready"] as const;
+export type ProductReadinessState=typeof productReadinessStates[number];
 export type JsonValue = null | boolean | number | string | JsonValue[] | {[key: string]: JsonValue};
 export interface CatalogContentSection {
   section_type: string;

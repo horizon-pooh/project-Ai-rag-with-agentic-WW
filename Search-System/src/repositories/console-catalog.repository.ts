@@ -1,6 +1,6 @@
 import {readCatalogTransaction} from "../database/catalog-transaction.js";
 import type {SearchExecution} from "../runtime/search-deadline.js";
-import type {CatalogClient,CatalogPool} from "../types/catalog-read.types.js";
+import type {CatalogClient,CatalogPool,ProductReadinessState} from "../types/catalog-read.types.js";
 import {createProductFactsRepository} from "./product-facts.repository.js";
 
 export interface ProductListQuery {
@@ -28,6 +28,17 @@ export function createConsoleCatalogReader(pool:CatalogPool,verify:(client:Catal
   const read=<T>(execution:SearchExecution,action:(client:CatalogClient)=>Promise<T>)=>
     readCatalogTransaction(pool,async client=>{await verify(client);return action(client);},execution);
   return {
+    productReadiness(state:ProductReadinessState,after:number,limit:number,execution:SearchExecution) {
+      const profile=profiles.product;
+      if(!profile)return Promise.resolve({model_status:"not_configured",counts:null,items:[],next_after:null});
+      return read(execution,async client=>{
+        const {rows:[row]}=await client.query<{readiness:Record<string,unknown>}>(
+          "SELECT catalog_search.product_readiness_v1($1,$2,$3,$4,$5,$6,$7) AS readiness",
+          [profile.modelId,profile.configurationHash,profile.artifactSha256,profile.profile.dimensions,state,after,limit]);
+        if(!row)throw new Error("Missing product readiness result");
+        return row.readiness;
+      });
+    },
     products(query:ProductListQuery,execution:SearchExecution) {
       return read(execution,async client=>{
         const rows=(await client.query<ProductRow>(`
