@@ -11,7 +11,7 @@ const username="fixture-admin",password="fixture-admin-long-password";
 const admin={id:randomUUID(),username};
 const baseSession:ConsoleSession={admin,expiresAt:"2030-01-01T00:00:00.000Z"};
 
-async function fixture() {
+async function fixture(loginOrigin=origin,config={CONSOLE_ORIGIN:loginOrigin}) {
   const passwordHash=await hashAdminPassword(password);
   const sessions=new Map<string,ConsoleSession>();
   const audit:string[]=[];
@@ -25,9 +25,9 @@ async function fixture() {
   };
   const app=buildApp({database:null,api:{token:searchToken},logger:false,catalog:{
     async search(){throw new Error("unexpected catalog call");},async findDetails(){return null;},
-  },consoleAuth:{config:readConsoleAuthConfig({CONSOLE_ORIGIN:origin}),store}});
+  },consoleAuth:{config:readConsoleAuthConfig(config),store}});
   return {app,audit,sessions,store,lookups:()=>lookups,login:(payload={username,password},headers:Record<string,string>={})=>
-    app.inject({method:"POST",url:`${prefix}/login`,payload,headers:{origin,...headers}})};
+    app.inject({method:"POST",url:`${prefix}/login`,payload,headers:{origin:loginOrigin,...headers}})};
 }
 
 test("Console auth allows only one configured origin, with an explicit loopback development exception",()=>{
@@ -37,6 +37,20 @@ test("Console auth allows only one configured origin, with an explicit loopback 
     {CONSOLE_ORIGIN:"null"},{CONSOLE_ORIGIN:"http://example.test"},{CONSOLE_ORIGIN:"http://127.0.0.1:3000",NODE_ENV:"production"},
     {CONSOLE_ORIGIN:"http://127.0.0.1:3000",HOST:"0.0.0.0"}])
     assert.throws(()=>readConsoleAuthConfig(env));
+});
+
+test("Console login on the VPN IP accepts its configured origin and rejects loopback",async()=>{
+  const ip="100.116.20.59",vpnOrigin=`http://${ip}:3190`;
+  const config={CONSOLE_ORIGIN:vpnOrigin,HOST:ip,NODE_ENV:"development",CONSOLE_TAILSCALE_HTTP_ENABLED:"true"};
+  assert.throws(()=>readConsoleAuthConfig({...config,HOST:"0.0.0.0"}));
+  assert.throws(()=>readConsoleAuthConfig({...config,NODE_ENV:"production"}));
+  const f=await fixture(vpnOrigin,config);
+  try {
+    assert.equal((await f.login(undefined,{origin:"http://127.0.0.1:3190"})).statusCode,403);
+    const login=await f.login();
+    assert.equal(login.statusCode,200);
+    assert.match(login.headers["set-cookie"] as string,/search_console_dev=/);
+  } finally {await f.app.close();}
 });
 
 test("Console uses opaque Secure cookies, rotates login sessions and requires CSRF before logout",async()=>{

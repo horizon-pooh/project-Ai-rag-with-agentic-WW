@@ -1,4 +1,4 @@
-import {useCallback,useState,type FormEvent,type ReactNode} from "react";
+import {useCallback,useEffect,useState,type FormEvent,type ReactNode} from "react";
 import {Link,useNavigate,useSearchParams} from "react-router-dom";
 import {Panel} from "../../shared/components.tsx";
 import {createConsoleLogsApi,logHref,logLocation,logOutcomes,logRoutes,requestHref,requestIdPattern} from "./console-logs-api.ts";
@@ -57,6 +57,11 @@ function LogList({filters,cursor,selected,paused,setPaused,locale,t,recheck,href
 }){
   const load=useCallback((signal:AbortSignal)=>logs.list(signal,filters,cursor),[filters,cursor]);
   const {value,refresh}=useSnapshot(load,undefined,recheck);
+  useEffect(()=>{
+    if(cursor || paused)return;
+    const poll=setInterval(refresh,5_000);
+    return ()=>clearInterval(poll);
+  },[cursor,paused,refresh]);
   const {value:health}=useSnapshot(status,cursor || paused?undefined:15_000,recheck);
   const availability="data" in health?health.data.stream:undefined;
   const page="data" in value?value.data:undefined;

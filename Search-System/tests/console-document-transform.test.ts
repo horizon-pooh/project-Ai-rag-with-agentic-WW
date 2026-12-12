@@ -9,12 +9,15 @@ import {pg_trgm} from "@electric-sql/pglite/contrib/pg_trgm";
 import {pgcrypto} from "@electric-sql/pglite/contrib/pgcrypto";
 import type {PoolClient} from "pg";
 import {consoleAuthPlugin} from "../src/http/console-auth.routes.js";
+import {consoleDocumentTransformPlugin} from "../src/http/console-document-transform.routes.js";
 import {createDocumentTransformRepository} from "../src/repositories/console-document-transform.repository.js";
+import {createConsoleCatalogReader} from "../src/repositories/console-catalog.repository.js";
 import {createConsoleAliasRepository} from "../src/repositories/console-aliases.repository.js";
 import {registerEmbeddingModel} from "../src/repositories/embedding-backfill.repository.js";
 import type {EmbeddingProfile} from "../src/embeddings/embedding.types.js";
 import {csrfToken,sessionHash} from "../src/services/console-credentials.js";
 import {sha256,type DemoProductDocument} from "../src/services/demo-product-document.js";
+import {embeddingConfigurationHash} from "../src/config/embedding.config.js";
 import {TOOL_AJV_OPTIONS} from "../src/validation/tool-search.validation.js";
 
 test("Console Transform reviews documents and administrator aliases stay scoped and audited",async t=>{
@@ -83,7 +86,7 @@ test("Console Transform reviews documents and administrator aliases stay scoped 
     for(const file of ["metadata.sql","category-resolution.sql","typed-filters.sql","keyword-products.sql","catalog-facts.sql","embedding-storage.sql"])
       await db.exec(await readFile(`tests/fixtures/${file}`,"utf8"));
     for(const file of ["0001_search_reader_access.sql","0002_metadata_helpers.sql","0003_category_resolution.sql",
-      "0004_typed_filter_resolution.sql","0007_embedding_storage_access.sql","0012_administrator_aliases.sql"]){
+       "0004_typed_filter_resolution.sql","0007_embedding_storage_access.sql","0011_console_catalog_inspection.sql","0012_administrator_aliases.sql"]){
       const [up]= (await readFile(`migrations/${file}`,"utf8")).split("-- Down Migration");
       await db.exec(up!);
     }
@@ -229,6 +232,68 @@ test("Console Transform reviews documents and administrator aliases stay scoped 
       assert.equal(spec?.value.attribute_id,"AT0048");
       assert.deepEqual((await db.query("SELECT aliases FROM categories WHERE id='TV0108'")).rows[0],
         {aliases:["แอดมินทดสอบ","ชื่อเดิม","ชื่อเพิ่มเติม"]});
+    });
+    await t.test("project documents replace only the earlier catalog format and protect v5 on retry",async()=>{
+      await db.exec(`DROP POLICY demo_transform_insert ON public.product_search_documents;
+        DROP POLICY demo_transform_update ON public.product_search_documents;
+        DROP POLICY demo_transform_mock_guard ON public.product_search_documents;
+        REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+        CREATE TABLE dataset_admin.product_search_terms(id text PRIMARY KEY,product_id integer NOT NULL,term text NOT NULL);
+        ALTER TABLE dataset_admin.product_search_terms ENABLE ROW LEVEL SECURITY;
+        INSERT INTO dataset_admin.product_search_terms VALUES('KW000001',100000,'คำค้นทดสอบ'),('KW000002',106045,'draft only');
+        UPDATE public.product_search_documents SET template_version='catalog6045-20261009-v1' WHERE product_id=100000;
+        INSERT INTO public.product_content_overrides(product_id,section_type,title,applicability,items,display_order)
+        SELECT 100000,key,key,'applicable',jsonb_build_array(jsonb_build_object('text',val)),20+pos
+        FROM (VALUES ('uses','สำหรับดูหนัง',1),('ideal_users','ผู้ชมภาพยนตร์',2),
+         ('compatibility','ใช้สาย HDMI',3),('limitations','ไม่กันน้ำ',4)) AS input(key,val,pos);`);
+      await db.exec(await readFile("docs/product-v5-document-writer-setup.sql","utf8"));
+      await insertReadyVector();
+      const project=Fastify({genReqId:()=>randomUUID()});
+      project.register(consoleDocumentTransformPlugin,{documentTransform:createDocumentTransformRepository(catalogAs("search_document_transform"),"project"),
+        origin,async authorize(){return {token};}});
+      async function projectCall(path:string,payload?:object){
+        const result=await project.inject({method:payload?"POST":"GET",url:path,payload,headers:{origin,"x-csrf-token":csrfToken(token)}});
+        await released;
+        return result;
+      }
+      try {
+        const reader=createConsoleCatalogReader(catalogAs("search_document_transform"),async()=>{},{
+          product:{modelId:"EM0001",profile,configurationHash:embeddingConfigurationHash(profile),artifactSha256:"a".repeat(64)},
+          category:null,
+        });
+        const execution={signal:new AbortController().signal,remainingMs:()=>5_000};
+        assert.deepEqual(await reader.projectEmbeddingCandidates(99999,10,execution),{total:0,ids:[],next_after:null});
+        await released;
+        assert.equal(await reader.reviewProductEmbeddings([100000],execution,true),null);
+        await released;
+        assert.deepEqual((await projectCall("/candidates?limit=1")).json().ids,[100000]);
+        const run_id=randomUUID();
+        const reviewed=await projectCall("/preview",{article_ids:[100000],run_id});
+        assert.equal(reviewed.statusCode,200,reviewed.body);
+        const item=reviewed.json().items[0];
+        assert.equal(item.output.template_version,"product-v5-project-models");
+        assert.match(item.output.embedding_text,/^สินค้า: ชื่อใหม่\nหมวด: .+\nการใช้งาน: สำหรับดูหนัง/m);
+        assert.match(item.output.keyword_text,/คำค้นทดสอบ$/);
+        assert.equal((await stored(100000))?.template_version,"catalog6045-20261009-v1");
+        const preview_token=reviewed.json().preview_token;
+        const applied=await projectCall("/apply",{preview_token});
+        assert.equal(applied.statusCode,200,applied.body);
+        assert.equal(applied.json().changed,1);
+        assert.equal(await vectorStatus(),"stale");
+        assert.equal((await projectCall("/apply",{preview_token})).json().changed,0);
+        assert.deepEqual((await projectCall("/history")).json().items.map(({run_id,changed}:{run_id:string;changed:number})=>
+          ({run_id,changed})),[{run_id,changed:1}]);
+        assert.deepEqual(await reader.projectEmbeddingCandidates(99999,10,execution),{total:1,ids:[100000],next_after:null});
+        await released;
+        assert.equal((await projectCall("/candidates")).json().total,0);
+        await db.exec("SET SESSION AUTHORIZATION search_document_transform");
+        try {
+          const protectedRow=await db.exec("UPDATE public.product_search_documents SET keyword_text='overwrite' WHERE product_id=100000");
+          assert.equal(protectedRow[0]?.affectedRows,0);
+          await assert.rejects(db.exec("UPDATE public.products SET name_th='overwrite'"),{code:"42501"});
+          assert.deepEqual((await db.query("SELECT term FROM dataset_admin.product_search_terms")).rows,[{term:"คำค้นทดสอบ"}]);
+        } finally {await db.exec("SET SESSION AUTHORIZATION postgres");}
+      } finally {await project.close();}
     });
   } finally {
     try {await app.close();}

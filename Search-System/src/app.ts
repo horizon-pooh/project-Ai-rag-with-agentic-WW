@@ -1,11 +1,12 @@
 import Fastify from "fastify";
 import {randomUUID} from "node:crypto";
+import {setTimeout as delay} from "node:timers/promises";
 import {toolApiPlugin} from "./http/tool-api.routes.js";
 import {routeNotFound} from "./http/not-found.js";
 import {createSearchRuntime,type SearchRuntimeOptions} from "./runtime/search-runtime.js";
 import {DEFAULT_SEARCH_DEADLINE_MS} from "./runtime/search-deadline.js";
 import {TOOL_AJV_OPTIONS} from "./validation/tool-search.validation.js";
-import {readConsoleDatabaseConfig} from "./config/console-database.config.js";
+import {readConsoleDatabaseConfig,readSearchTelemetryDatabaseConfig} from "./config/console-database.config.js";
 import {readConsoleAuthConfig} from "./config/console-auth.config.js";
 import {checkConsoleAuthDatabase,createConsoleDatabase} from "./database/console-postgres.js";
 import {createConsoleAuthStore} from "./repositories/console-auth.repository.js";
@@ -24,6 +25,7 @@ import {createDocumentTransformRepository} from "./repositories/console-document
 import {createConsoleAliasRepository} from "./repositories/console-aliases.repository.js";
 import {createConsoleConfiguration} from "./repositories/console-configuration.repository.js";
 import {manageSearchConfiguration} from "./runtime/console-configuration-runtime.js";
+import {readWorkerHeartbeat} from "./repositories/console-worker-heartbeat.repository.js";
 import {consoleWebBuildPath,consoleWebPlugin} from "./http/console-web.routes.js";
 
 export interface AppOptions extends SearchRuntimeOptions {
@@ -59,23 +61,45 @@ export function buildApp(options:AppOptions={}) {
     {config:consoleConfig,store:createConsoleAuthStore(consoleDb)}:null);
   const priceSyncPool=consoleAuth?
     createDemoCatalogWriter("priceSync",process.env,code=>app.log.error({code},"Idle price sync database connection failed")):null;
-  const documentTransformPool=consoleAuth?
-    createDemoCatalogWriter("documentTransform",process.env,code=>app.log.error({code},"Idle transform database connection failed")):null;
+   const projectDocuments=env.CONSOLE_DOCUMENT_TRANSFORM_V5_ENABLED==="true";
+   const documentBatches=projectDocuments && env.CONSOLE_DOCUMENT_BATCH_ENABLED==="true";
+   if(consoleAuth && projectDocuments && env.CONSOLE_DOCUMENT_TRANSFORM_DEMO_ENABLED==="true")
+     throw new Error("Choose either project or demo document transformation");
+   const documentTransformPool=consoleAuth?
+     createDemoCatalogWriter(projectDocuments?"projectDocuments":"documentTransform",env,
+       code=>app.log.error({code},"Idle transform database connection failed")):null;
   const aliasesPool=consoleAuth?
     createDemoCatalogWriter("aliases",process.env,code=>app.log.error({code},"Idle aliases database connection failed")):null;
  const telemetryStream=consoleAuth && runtime.api && (options.telemetryWriter || consoleDb)?createTelemetryStream():undefined;
- const telemetryReader=consoleDb?createConsoleTelemetryReader(consoleDb):undefined;
- const injectedWriter=options.telemetryWriter;
+  const telemetryReader=consoleDb?createConsoleTelemetryReader(consoleDb):undefined;
+  const telemetryConfig=runtime.api && !consoleAuth?readSearchTelemetryDatabaseConfig(env):null;
+  const telemetryDb=telemetryConfig?createConsoleDatabase(telemetryConfig,idleError,"telemetry"):null;
+  const injectedWriter=options.telemetryWriter;
+  const writerDb=telemetryDb??consoleDb;
  const writeTelemetry:SearchTelemetryWriter|undefined=injectedWriter?async batch=>{
    await injectedWriter(batch);
    telemetryStream?.publish(batch);
- }:consoleDb?createSearchTelemetryWriter(consoleDb,telemetryStream?.publish):undefined;
+  }:writerDb?createSearchTelemetryWriter(writerDb,telemetryStream?.publish):undefined;
  const telemetry=runtime.api && writeTelemetry?createSearchTelemetry(writeTelemetry,
   error=>app.log.warn({code:databaseErrorCode(error)},"Search telemetry batch discarded")):undefined;
  const probes=new AbortController();
   const catalog=createDependencyProbe(configured.checkCatalog,probes.signal,5_000,options.readinessNow);
  const consoleDatabase=createDependencyProbe(consoleDb?()=>checkConsoleAuthDatabase(consoleDb):undefined,probes.signal,5_000,options.readinessNow);
- const embedding=createDependencyProbe(options.modelProbe??runtime.checkModel,probes.signal,15_000,options.readinessNow);
+  const embedding=createDependencyProbe(options.modelProbe??runtime.checkModel,probes.signal,15_000,options.readinessNow);
+  const worker=createDependencyProbe(consoleDb?()=>readWorkerHeartbeat(consoleDb):undefined,probes.signal,5_000,options.readinessNow,state=>state);
+  const publicSearchUrl=consoleAuth && env.CONSOLE_TAILSCALE_HTTP_ENABLED==="true"?new URL("/ready",consoleAuth.config.origin):null;
+  if(publicSearchUrl)publicSearchUrl.port="3100";
+  const search=createDependencyProbe(publicSearchUrl?async signal=>{
+    const options={redirect:"error" as const,signal:AbortSignal.any([signal,AbortSignal.timeout(2_000)])};
+    let response=await fetch(publicSearchUrl,options);
+    if(response.status===503){
+      await response.body?.cancel();
+      await delay(200,undefined,{signal:options.signal});
+      response=await fetch(publicSearchUrl,options);
+    }
+    const body=await response.json();
+    if(!response.ok || body?.status!=="ready" || body?.service!=="search-system")throw new Error("Public Search unavailable");
+  }:undefined,probes.signal,5_000,options.readinessNow);
   app.addHook("onReady",async()=>{
     await runtime.checkInjectedDatabase();
     if(configuration)await configured.start(configuration);
@@ -85,7 +109,7 @@ export function buildApp(options:AppOptions={}) {
   try {await telemetry?.close();}
    finally {
      try {await configured.close();}
-    finally {await Promise.all([consoleDb?.close(),priceSyncPool?.end(),documentTransformPool?.end(),aliasesPool?.end()]);}
+     finally {await Promise.all([consoleDb?.close(),telemetryDb?.close(),priceSyncPool?.end(),documentTransformPool?.end(),aliasesPool?.end()]);}
    }
  });
  app.addHook("onRequest",async(request,reply)=>{reply.header("x-request-id",request.id);});
@@ -95,15 +119,17 @@ export function buildApp(options:AppOptions={}) {
    if(consoleAuth)app.register(consoleAuthPlugin,{prefix:"/admin/api/v1",...consoleAuth,telemetryReader,telemetryStream,
      jobs:consoleDb?createConsoleJobs(consoleDb):undefined,
      priceSync:priceSyncPool?createPriceSyncRepository(priceSyncPool):undefined,
-     documentTransform:documentTransformPool?createDocumentTransformRepository(documentTransformPool):undefined,
+     documentTransform:documentTransformPool?createDocumentTransformRepository(documentTransformPool,projectDocuments?"project":"demo"):undefined,
+     documentBatches,
       aliases:aliasesPool?createConsoleAliasRepository(aliasesPool):undefined,
       configuration:configuration?{
         repository:configuration,runtime:configured.effective,instance:configured.instance,canActivate:runtime.canActivate,
       }:undefined,
-     catalogInspection:{reader:options.consoleCatalog??configured.catalogReader,deadlineMs,
+      catalogInspection:{reader:options.consoleCatalog??configured.catalogReader,deadlineMs,
        selectedEmbeddingEnabled:env.CONSOLE_EMBEDDING_ENABLED==="true"},
     playground:{service:configured.service,deadlineMs,telemetry},
-   readiness:()=>({catalog:catalog(),console:consoleDatabase(),embedding:embedding()})});
+    readiness:()=>({catalog:catalog(),console:consoleDatabase(),embedding:embedding(),
+      ...(consoleDb?{worker:worker()}:{}),...(publicSearchUrl?{search:search()}:{} )})});
    if(consoleAuth && (options.consoleWebDirectory || env.CONSOLE_WEB_ENABLED==="true"))
     app.register(consoleWebPlugin,{prefix:"/console",directory:options.consoleWebDirectory??consoleWebBuildPath});
  app.get("/health",async()=>({status:"ok",service:"search-system"}));

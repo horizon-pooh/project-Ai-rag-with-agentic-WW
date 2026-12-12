@@ -4,6 +4,7 @@ import type {CatalogClient,CatalogPool,ProductReadinessState} from "../types/cat
 import {createProductFactsRepository} from "./product-facts.repository.js";
 import {reviewedProductLimit,type ReviewedProduct} from "../embeddings/backfill.types.js";
 import type {EmbeddingJobOptions} from "./console-jobs.repository.js";
+import {projectProductTemplate} from "../services/project-product-document.js";
 
 export interface ProductListQuery {
   q?:string;category_id?:string;include_descendants?:boolean;brand_id?:string;
@@ -30,7 +31,12 @@ export function createConsoleCatalogReader(pool:CatalogPool,verify:(client:Catal
   const read=<T>(execution:SearchExecution,action:(client:CatalogClient)=>Promise<T>)=>
     readCatalogTransaction(pool,async client=>{await verify(client);return action(client);},execution);
   return {
-    reviewProductEmbeddings(ids:readonly number[],execution:SearchExecution):Promise<EmbeddingJobOptions|null> {
+    async embeddingBatchOptions():Promise<EmbeddingJobOptions|null> {
+      const profile=profiles.product;
+      return profile && {mode:"write",model_id:profile.modelId,configuration_hash:profile.configurationHash,
+        artifact_sha256:profile.artifactSha256,max_documents:reviewedProductLimit,max_tokens:100_000,max_seconds:120};
+    },
+    reviewProductEmbeddings(ids:readonly number[],execution:SearchExecution,projectOnly=false):Promise<EmbeddingJobOptions|null> {
       const profile=profiles.product;
       if(!profile || !ids.length || ids.length>reviewedProductLimit)return Promise.resolve(null);
       return read(execution,async client=>{
@@ -38,10 +44,36 @@ export function createConsoleCatalogReader(pool:CatalogPool,verify:(client:Catal
           SELECT p.id AS article_id,encode(sha256(convert_to(d.content_hash||':'||d.template_version,'UTF8')),'hex') AS fingerprint
           FROM public.products p JOIN public.product_search_documents d ON d.product_id=p.id
           WHERE p.status='published' AND p.id=ANY($1::integer[]) AND d.embedding_text ~ '[^[:space:]]'
-          ORDER BY p.id`,[ids]);
+            AND (NOT $2::boolean OR d.template_version=$3)
+          ORDER BY p.id`,[ids,projectOnly,projectProductTemplate]);
         if(products.length!==ids.length)return null;
         return {mode:"dry_run",model_id:profile.modelId,configuration_hash:profile.configurationHash,
           artifact_sha256:profile.artifactSha256,max_documents:ids.length,max_tokens:100_000,max_seconds:120,products};
+      });
+    },
+    projectEmbeddingCandidates(after:number,limit:number,execution:SearchExecution) {
+      const profile=profiles.product;
+      if(!profile)return Promise.resolve({total:null,ids:[],next_after:null});
+      return read(execution,async client=>{
+        const {rows:[row]}=await client.query<{total:number|null;ids:number[];next_after:number|null}>(`
+          WITH pending AS MATERIALIZED (
+            SELECT p.id, catalog_search.inspect_embedding_v1('product',p.id::text,$3,$4,$5,$6)->>'status' AS status
+            FROM public.products p JOIN public.product_search_documents d ON d.product_id=p.id
+            WHERE p.status='published' AND p.id BETWEEN 100000 AND 199999 AND d.template_version=$7
+              AND d.embedding_text ~ '[^[:space:]]'
+          ), candidates AS MATERIALIZED (
+            SELECT id FROM pending WHERE status IN ('missing','stale','failed','pending')
+          ), page AS (
+            SELECT id FROM candidates WHERE id>$1 ORDER BY id LIMIT $2
+          )
+          SELECT CASE WHEN EXISTS(SELECT 1 FROM pending WHERE status='model_unavailable') THEN NULL
+            ELSE (SELECT count(*)::int FROM candidates) END AS total,
+            ARRAY(SELECT id FROM page ORDER BY id) AS ids,
+            CASE WHEN EXISTS(SELECT 1 FROM candidates WHERE id>(SELECT max(id) FROM page))
+              THEN (SELECT max(id) FROM page) END AS next_after`,
+          [after,limit,profile.modelId,profile.configurationHash,profile.artifactSha256,profile.profile.dimensions,projectProductTemplate]);
+        if(!row)throw new Error("Missing embedding candidates");
+        return row;
       });
     },
     productReadiness(state:ProductReadinessState,after:number,limit:number,execution:SearchExecution) {

@@ -84,6 +84,8 @@ export function manageSearchConfiguration(initial:Runtime,build:(values:Configur
   };
   const reader:ConsoleCatalogReader={
     reviewProductEmbeddings:(...args)=>borrow(generation=>generation.runtime.catalogReader!.reviewProductEmbeddings(...args)),
+    projectEmbeddingCandidates:(...args)=>borrow(generation=>generation.runtime.catalogReader!.projectEmbeddingCandidates(...args)),
+    embeddingBatchOptions:()=>borrow(generation=>generation.runtime.catalogReader!.embeddingBatchOptions()),
     productReadiness:(...args)=>borrow(generation=>generation.runtime.catalogReader!.productReadiness(...args)),
     products:(...args)=>borrow(generation=>generation.runtime.catalogReader!.products(...args)),
     product:(...args)=>borrow(generation=>generation.runtime.catalogReader!.product(...args)),

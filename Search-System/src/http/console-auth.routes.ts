@@ -46,10 +46,11 @@ const okSchema=objectSchema({...envelope,status:{const:"ok"}});
 const dependencySchema=objectSchema({
   status:{enum:["disabled","checking","ready","unavailable"]},
   checked_at:{anyOf:[{type:"string",maxLength:32},{type:"null"}]},
-  reason:{enum:["identity_invalid","schema_unavailable","check_failed"]},
+  reason:{enum:["identity_invalid","schema_unavailable","check_failed","heartbeat_missing"]},
 },["status","checked_at"]);
 const readinessFields={status:{enum:["ready","degraded","checking"]},
-  dependencies:objectSchema({catalog:dependencySchema,console:dependencySchema,embedding:dependencySchema})};
+  dependencies:objectSchema({catalog:dependencySchema,console:dependencySchema,embedding:dependencySchema,
+    worker:dependencySchema,search:dependencySchema},["catalog","console","embedding"])};
 const readinessSchema=objectSchema({...envelope,...readinessFields});
 const statusSchema=objectSchema({...envelope,status:{const:"ok"},readiness:objectSchema(readinessFields),stream:objectSchema({
   status:{enum:["disabled","available","busy"]},scope:{const:"process"},replay_limit:{const:STREAM_REPLAY_LIMIT},
@@ -91,7 +92,8 @@ function loginThrottle() {
   };
 }
 
-type ReadinessSnapshot=Record<"catalog"|"console"|"embedding",DependencyState>;
+type ReadinessSnapshot=Record<"catalog"|"console"|"embedding",DependencyState> &
+  Partial<Record<"worker"|"search",DependencyState>>;
 type ConsoleOptions=ConsoleAuthOptions & {
   readiness:()=>ReadinessSnapshot;
   telemetryReader?:ConsoleTelemetryReader;
@@ -99,13 +101,14 @@ type ConsoleOptions=ConsoleAuthOptions & {
   jobs?:ConsoleJobs;
   priceSync?:PriceSyncRepository;
   documentTransform?:DocumentTransformRepository;
+  documentBatches?:boolean;
   aliases?:ConsoleAliasRepository;
   configuration?:ConsoleConfigurationOptions;
   catalogInspection:{reader?:ConsoleCatalogReader;deadlineMs:number;selectedEmbeddingEnabled?:boolean};
   playground:{service:ToolApiService|null;deadlineMs:number;telemetry?:SearchTelemetry};
 };
 export const consoleAuthPlugin:FastifyPluginAsync<ConsoleOptions>=async(app,{
-  config,store,readiness,telemetryReader,telemetryStream,playground,catalogInspection,jobs,priceSync,documentTransform,aliases,configuration,
+   config,store,readiness,telemetryReader,telemetryStream,playground,catalogInspection,jobs,priceSync,documentTransform,documentBatches,aliases,configuration,
 })=>{
   const cookieName=config.secureCookies?"__Host-search_console":"search_console_dev",claimLogin=loginThrottle();
   const transport=telemetryStream && createConsoleStreamTransport(app,telemetryStream);
@@ -131,12 +134,15 @@ export const consoleAuthPlugin:FastifyPluginAsync<ConsoleOptions>=async(app,{
     return errorResponse(request,reply,503,"console_unavailable");
   });
   const productSelection=jobs && catalogInspection.selectedEmbeddingEnabled && catalogInspection.reader ?
-    {reader:catalogInspection.reader,deadlineMs:catalogInspection.deadlineMs}:undefined;
-  app.register(consoleCatalogPlugin,{prefix:"/catalog",...catalogInspection,authorize:authenticated,
-    actions:{documents:!!documentTransform,embeddings:!!productSelection}});
-  app.register(consoleJobsPlugin,{prefix:"/jobs",jobs,origin:config.origin,authorize:authenticated,productSelection});
+    {reader:catalogInspection.reader,deadlineMs:catalogInspection.deadlineMs,projectOnly:documentTransform?.template==="project"}:undefined;
+  app.register(consoleCatalogPlugin,{prefix:"/catalog",reader:catalogInspection.reader,deadlineMs:catalogInspection.deadlineMs,authorize:authenticated,
+    actions:{documents:!!documentTransform,embeddings:!!productSelection},
+    projectDocuments:documentTransform?.template==="project"});
+  const documentBatchEnabled=Boolean(documentBatches && jobs && documentTransform?.template==="project");
+  app.register(consoleJobsPlugin,{prefix:"/jobs",jobs,origin:config.origin,authorize:authenticated,productSelection,documentBatchEnabled});
   app.register(consolePriceSyncPlugin,{prefix:"/sync/prices",priceSync,origin:config.origin,authorize:authenticated});
-  app.register(consoleDocumentTransformPlugin,{prefix:"/transform/documents",documentTransform,origin:config.origin,authorize:authenticated});
+  app.register(consoleDocumentTransformPlugin,{prefix:"/transform/documents",documentTransform,origin:config.origin,authorize:authenticated,
+    documentBatchEnabled});
   app.register(consoleAliasesPlugin,{prefix:"/aliases",aliases,origin:config.origin,authorize:authenticated});
   app.register(consoleConfigurationPlugin,{prefix:"/configuration",configuration,origin:config.origin,authorize:authenticated});
 

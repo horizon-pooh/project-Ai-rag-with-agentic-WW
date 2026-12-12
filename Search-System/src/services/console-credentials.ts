@@ -10,7 +10,7 @@ const sha256=(text:string)=>createHash("sha256").update(text);
 
 export async function hashAdminPassword(password:string):Promise<string> {
   const length=[...password].length;
-  if(length<16 || length>128 || Buffer.byteLength(password)>512 || /[\r\n\0]/.test(password))
+  if(!password || length>128 || Buffer.byteLength(password)>512 || /[\r\n\0]/.test(password))
     throw new Error("Invalid initial administrator password");
   const salt=randomBytes(16);
   return `scrypt-v1:${salt.toString("hex")}:${(await derive(password,salt)).toString("hex")}`;

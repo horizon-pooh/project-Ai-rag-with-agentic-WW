@@ -13,6 +13,7 @@ const api=createConsoleOverviewApi();
 const logs=createConsoleLogsApi();
 const reasons={
   identity_invalid:"identityInvalid",schema_unavailable:"schemaUnavailable",check_failed:"dependencyCheckFailed",
+  heartbeat_missing:"workerHeartbeatMissing",
 } as const satisfies Record<NonNullable<OverviewDependency["reason"]>,MessageKey>;
 
 function HealthBadge({state,t}:{state:"ready"|"degraded"|"checking"|"disabled"|"unavailable"|"unknown";t:Translate}){
@@ -42,8 +43,8 @@ function ActivityChart({metrics,t,locale}:{metrics:OverviewMetrics;t:Translate;l
 }
 
 export function Overview({t,locale,recheck}:{t:Translate;locale:Locale;recheck:()=>void}){
-  const status=useSnapshot(api.status,5_000,recheck),metrics=useSnapshot(api.metrics,30_000,recheck);
-  const recent=useSnapshot(logs.latest,30_000,recheck);
+  const status=useSnapshot(api.status,5_000,recheck),metrics=useSnapshot(api.metrics,5_000,recheck);
+  const recent=useSnapshot(logs.latest,5_000,recheck);
   const refreshActivity=useCallback(()=>{
     metrics.refresh();recent.refresh();
   },[metrics.refresh,recent.refresh]);
@@ -60,7 +61,8 @@ export function Overview({t,locale,recheck}:{t:Translate;locale:Locale;recheck:(
     {name:"database",state:health?.dependencies.catalog},
     {name:"consoleDatabase",state:health?.dependencies.console},
     {name:"embedding",state:health?.dependencies.embedding},
-    {name:"worker",state:undefined},
+    {name:"publicSearchStatus",state:health?.dependencies.search},
+    {name:"worker",state:health?.dependencies.worker},
   ] as const;
   return <div className="overview">
     <div className="overview-toolbar">
@@ -87,7 +89,7 @@ export function Overview({t,locale,recheck}:{t:Translate;locale:Locale;recheck:(
             <strong>{t(name)}</strong>
             {state?.checkedAt && <small>{t("checkedAt")}: {time(state.checkedAt)}</small>}
             {state?.reason && <small>{t(reasons[state.reason])}</small>}
-            {name==="worker" && <small>{t("workerNotReported")}</small>}
+            {name==="worker" && !state && <small>{t("workerNotReported")}</small>}
           </div>
           <HealthBadge state={state?.status??"unknown"} t={t}/>
         </li>)}

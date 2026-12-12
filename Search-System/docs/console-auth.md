@@ -14,14 +14,14 @@ Console ใช้ session cookie แยกจาก Bearer token ของ Publi
    unset console_password
    ```
 
-   Username ใช้ตัวเล็ก `a–z`, `0–9`, `_`, `.` หรือ `-` ยาว 3–64 ตัวและเริ่มด้วยตัวอักษรหรือตัวเลข รหัสผ่านยาว 16–128 ตัวอักษร ใช้ stdin ไม่ส่งใน argument หรือ environment CLI ไม่พิมพ์รหัสและจะไม่เขียนทับบัญชีเดิม
+   Username ใช้ตัวเล็ก `a–z`, `0–9`, `_`, `.` หรือ `-` ยาว 3–64 ตัวและเริ่มด้วยตัวอักษรหรือตัวเลข รหัสผ่านต้องไม่ว่างและยาวไม่เกิน 128 ตัวอักษร ใช้ stdin ไม่ส่งใน argument หรือ environment CLI ไม่พิมพ์รหัสและจะไม่เขียนทับบัญชีเดิม
 3. ใน `.env` ตาม [แม่แบบ](../.env.example) ตั้งค่า runtime เป็นบัญชี `search_console_api` เปิด `CONSOLE_DATABASE_ENABLED=true` และให้ `CONSOLE_ORIGIN` ตรง origin ของ browser **ไม่มี trailing slash** แล้วรันจาก `Search-System/`:
 
    ```bash
    node --import tsx src/server.ts
    ```
 
-HTTPS เป็นข้อกำหนดสำหรับ production; HTTP ใช้ได้เฉพาะ dev ที่ทั้ง origin และ binding เป็น loopback เท่านั้น ถ้าฐาน Console ใช้ไม่ได้หรือ migration ยังไม่ครบ โปรเซสยังเริ่มได้ แต่ login/session ตอบ `503` เมื่อไม่สามารถยืนยันกับฐาน ดูการ mount ไฟล์แยกตาม role ใน [Compose สำหรับ Console ในเครื่อง](console-compose-local.md)
+HTTPS เป็นข้อกำหนดสำหรับ production; HTTP ใช้กับ dev loopback หรือ [Console ทดสอบที่เปิดให้ฟัง IPv4 ของ Tailscale โดยชัดเจน](console-compose-local.md#เข้า-console-ผ่านเลข-ip-ของ-tailscale) ถ้าฐาน Console ใช้ไม่ได้หรือ migration ยังไม่ครบ โปรเซสยังเริ่มได้ แต่ login/session ตอบ `503` เมื่อไม่สามารถยืนยันกับฐาน ดูการ mount ไฟล์แยกตาม role ใน [Compose สำหรับ Console ในเครื่อง](console-compose-local.md)
 
 ## สัญญา API
 

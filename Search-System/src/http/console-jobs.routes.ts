@@ -1,7 +1,8 @@
 import type {FastifyPluginAsync,FastifyReply,FastifyRequest} from "fastify";
 import {articleId,objectSchema,nullable} from "../schemas/contract-schema.helpers.js";
 import {consoleEnvelope} from "../schemas/console-telemetry.schema.js";
-import {JobConflict,jobStates,selectedEmbeddingKind,type ConsoleJobs,type EmbeddingJobOptions,type JobScope} from "../repositories/console-jobs.repository.js";
+import {documentBatchKind,documentBatchMax,documentBatchSizeMax,embeddingBatchKind,JobConflict,jobStates,selectedEmbeddingKind,type Checkpoint,
+  type ConsoleJobs,type DocumentBatchSettings,type EmbeddingJobOptions,type JobListView,type JobScope} from "../repositories/console-jobs.repository.js";
 import type {ConsoleCatalogReader} from "../repositories/console-catalog.repository.js";
 import {reviewedProductLimit} from "../embeddings/backfill.types.js";
 import {executeSearchRequest} from "./search-execution.js";
@@ -40,15 +41,23 @@ const errors=Object.fromEntries([400,401,403,404,409,413,415,503].map(code=>[cod
 })]));
 const submitResponse=objectSchema({...ok,job,created:{type:"boolean"}});
 const validCursor=(value:string|undefined)=>value===undefined || BigInt(value)<=9_223_372_036_854_775_807n;
-function presentJob<T extends {options:EmbeddingJobOptions|null}>(row:T){
+function presentJob<T extends {kind:string;options:EmbeddingJobOptions|null;checkpoint:Checkpoint|null}>(row:T){
+  if(row.kind===documentBatchKind || row.kind===embeddingBatchKind){
+    const field=row.kind===documentBatchKind?"documents":"embeddings";
+    const state=row.checkpoint?.[field] as (DocumentBatchSettings & {written:number;skipped?:number;exhausted?:boolean})|undefined;
+    if(!state)return {...row,checkpoint:null};
+    const {total,size,written,exhausted,skipped}=state;
+    return {...row,checkpoint:{[field]:{total,size,written,exhausted:!!exhausted,...(field==="embeddings"?{skipped:skipped??0}:{})}}};
+  }
   const options=row.options;
   return options?.products?{...row,options:{...options,products:options.products.map(({article_id})=>({article_id}))}}:row;
 }
 
 export const consoleJobsPlugin:FastifyPluginAsync<{
   jobs?:ConsoleJobs;authorize:(request:FastifyRequest)=>Promise<Auth|null>;origin:string;
-  productSelection?:{reader:ConsoleCatalogReader;deadlineMs:number};
-}>=async(app,{jobs,authorize,origin,productSelection})=>{
+  productSelection?:{reader:ConsoleCatalogReader;deadlineMs:number;projectOnly?:boolean};
+  documentBatchEnabled?:boolean;
+}>=async(app,{jobs,authorize,origin,productSelection,documentBatchEnabled})=>{
   const actors=new WeakMap<FastifyRequest,{id:string;requestId:string}>();
   const replyStatus=(request:FastifyRequest,reply:FastifyReply,code:number,status:string)=>
     reply.code(code).send({version:"1",request_id:request.id,status});
@@ -72,7 +81,29 @@ export const consoleJobsPlugin:FastifyPluginAsync<{
     if(typeof key!=="string" || !keyPattern.test(key))return replyStatus(request,reply,400,"invalid_request");
     try {
       const {kind,scope}=request.body;
+      if(kind==="embedding" && productSelection?.projectOnly)return replyStatus(request,reply,403,"forbidden");
       const result=await jobs!.submit(kind,scope,key,actors.get(request)!,request.body.kind==="embedding"?request.body.options:null);
+      return reply.code(result.created?201:200).send({version:"1",request_id:request.id,status:"ok",...result,job:presentJob(result.job)});
+    } catch(error){
+      if(error instanceof JobConflict)return replyStatus(request,reply,409,"job_conflict");
+      throw error;
+    }
+  });
+
+  for(const kind of ["document","embedding"] as const)app.post<{Body:DocumentBatchSettings}>(`/${kind}-batch`,{bodyLimit,
+    schema:{querystring:empty,body:objectSchema({total:budget(documentBatchMax),size:budget(documentBatchSizeMax)}),
+      response:{200:submitResponse,201:submitResponse,...errors}},
+  },async(request,reply)=>{
+    if(kind==="document"?!documentBatchEnabled:!productSelection?.projectOnly)
+      return replyStatus(request,reply,503,"console_unavailable");
+    const key=request.headers["idempotency-key"];
+    if(typeof key!=="string" || !keyPattern.test(key))return replyStatus(request,reply,400,"invalid_request");
+    try {
+      const actor=actors.get(request)!;
+      const options=kind==="embedding"?await productSelection!.reader.embeddingBatchOptions():null;
+      if(kind==="embedding" && !options)return replyStatus(request,reply,503,"console_unavailable");
+      const result=options?await jobs!.submitEmbeddingBatch(key,actor,request.body,options):
+        await jobs!.submitDocumentBatch(key,actor,request.body);
       return reply.code(result.created?201:200).send({version:"1",request_id:request.id,status:"ok",...result,job:presentJob(result.job)});
     } catch(error){
       if(error instanceof JobConflict)return replyStatus(request,reply,409,"job_conflict");
@@ -89,7 +120,7 @@ export const consoleJobsPlugin:FastifyPluginAsync<{
     if(typeof key!=="string" || !keyPattern.test(key))return replyStatus(request,reply,400,"invalid_request");
     try {
       const options=await executeSearchRequest(reply,productSelection.deadlineMs,execution=>
-        productSelection.reader.reviewProductEmbeddings(request.body.article_ids,execution));
+        productSelection.reader.reviewProductEmbeddings(request.body.article_ids,execution,productSelection.projectOnly));
       if(options===undefined)return;
       if(!options)return replyStatus(request,reply,409,"job_conflict");
       const result=await jobs!.submit(selectedEmbeddingKind,"products",key,actors.get(request)!,options);
@@ -114,14 +145,21 @@ export const consoleJobsPlugin:FastifyPluginAsync<{
     }
   });
 
-  app.get<{Querystring:{after?:string;limit?:string}}>("/",{schema:{
-    querystring:objectSchema({after:cursor,limit:pageLimit},[]),
+  app.get<{Querystring:{after?:string;limit?:string;view?:JobListView}}>("/",{schema:{
+    querystring:objectSchema({after:cursor,limit:pageLimit,view:{enum:["embedding_writes","document_batches"]}},[]),
     response:{200:objectSchema({...ok,items:{type:"array",items:job},next_after:nullable(cursor)}),...errors},
   }},async(request,reply)=>{
-    const {after,limit}=request.query;
+    const {after,limit,view}=request.query;
     if(!validCursor(after))return replyStatus(request,reply,400,"invalid_request");
-    const page=await jobs!.list(after??null,Number(limit??25));
+    const page=await jobs!.list(after??null,Number(limit??25),view);
     return reply.send({version:"1",request_id:request.id,status:"ok",...page,items:page.items.map(presentJob)});
+  });
+
+  app.get("/batch-activity",{schema:{
+    querystring:empty,response:{200:objectSchema({...ok,items:{type:"array",items:job}}),...errors},
+  }},async(request,reply)=>{
+    const items=await jobs!.batchActivity();
+    return reply.send({version:"1",request_id:request.id,status:"ok",items:items.map(presentJob)});
   });
 
   app.get<{Params:{id:string};Querystring:{before?:string;limit?:string}}>("/:id",{schema:{

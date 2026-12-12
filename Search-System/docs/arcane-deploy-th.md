@@ -1,0 +1,54 @@
+# อัปเดต Search-System บน BPLUTONIX ด้วย GitHub Actions และ Arcane
+
+`feature/search-dev-console` เป็น branch สำหรับทดสอบและ build ในรอบนี้ เมื่อ push ไฟล์ `Search-System/` หรือ workflow, GitHub Actions จะทดสอบแล้ว publish image ไป GHCR โดยใช้ commit SHA เต็ม ไม่มีขั้นตอนสั่ง deploy จาก GitHub Actions
+
+## 1. ทดสอบการดึง image ก่อนเปลี่ยนคอนเทนเนอร์
+
+1. เปิด **GitHub → Actions → Search-System images** เลือก run ของ commit ที่ต้องการ รอให้ `verify` และ `publish` ทั้งสองตัวขึ้นผ่าน
+2. จาก Summary คัดลอก image reference ของ `search-system` และ `search-console-migration` ที่ลงท้าย `@sha256:…` จาก run เดียวกัน หรือใช้ tag เป็น commit SHA เต็ม
+3. บน Arcane เลือก **BPLUTONIX → Images → Registries** เพิ่ม `ghcr.io` ถ้า package เป็น private ใช้บัญชีที่มีสิทธิ์อ่าน package กับ PAT (classic) ที่มี `read:packages` และอนุมัติ SSO ขององค์กรหากต้องใช้ แล้วลอง **Pull Image** ทั้งสอง reference ให้สำเร็จก่อน สอง image นี้ build สำหรับ `linux/amd64`; ตรวจสถาปัตยกรรมของ BPLUTONIX ครั้งแรก
+
+## 2. ผูก Compose จาก Git โดยยังไม่ deploy
+
+1. เก็บ Compose, override และรายการพาธ config เดิมของ `search-system` กับ `search-console-local` ไว้นอก Git ดูค่าจาก **โปรเจกต์/คอนเทนเนอร์ที่กำลังรัน** เพราะรุ่นที่สลับผ่าน SSH อาจ mount คนละพาธกับไฟล์ `compose.env` รุ่นแรก
+2. ที่ **Git Syncs → Git Repositories** เพิ่ม repo `horizon-pooh/project-Ai-rag-with-agentic-WW` แบบอ่านอย่างเดียว (หาก private ต้องให้ Arcane clone ได้) ใช้ branch ที่ตรวจแล้ว เช่น `deploy/bplutonix` โดยสร้างจาก revision ที่มี Compose ที่ต้องการ ส่วน image เลือกจาก CI Summary
+3. สร้าง **Pull** sync สองตัวและเลือก **โปรเจกต์เดิม**:
+
+   | โปรเจกต์เดิม | Compose File Path |
+   |---|---|
+   | `search-system` | `Search-System/compose.yaml` |
+   | `search-console-local` | `Search-System/compose.console.yaml` |
+
+   ปิด **Auto Sync** และตั้ง **Redeploy Policy → Never (files only)** ทั้งสองตัว การ Sync ครั้งแรกอาจแทน Compose เดิม: ตรวจค่าที่ใช้จริงและไม่กด **Create a new project** สำหรับสแตกที่มีอยู่แล้ว เพราะพอร์ตจะชนกัน
+4. ใช้ค่าพาธ mount แบบ absolute และ UID/GID เดิมในค่าตัวแปรโปรเจกต์/overlay ของ Arcane รหัสผ่านยังอยู่ใน JSON ของเซิร์ฟเวอร์ ไม่ใส่ใน Git หรือใน Compose
+
+   | โปรเจกต์ | ค่าที่เปลี่ยนตอนเลือก release |
+   |---|---|
+   | `search-system` | `SEARCH_API_IMAGE` = `search-system` จาก CI; `SEARCH_API_PULL_POLICY=always`; คง `SEARCH_EMBEDDING_IMAGE` และ config อุปกรณ์/โมเดลเดิมไว้ โดยตั้ง `SEARCH_EMBEDDING_PULL_POLICY=never` เมื่อใช้ image local |
+   | `search-console-local` | `CONSOLE_LOCAL_RUNTIME_IMAGE` = `search-system` จาก CI; `CONSOLE_LOCAL_MIGRATION_IMAGE` = `search-console-migration` จาก CI; `CONSOLE_LOCAL_PULL_POLICY=always` |
+
+   ค่ากำหนด pull ข้างต้นเป็นรายบริการ อย่าใช้ตัวเลือก **Pull always** แบบทั้งโปรเจกต์ `search-system` เพราะโมเดล Embedding ยังใช้ image local ถ้า Arcane รุ่นที่ใช้อยู่บังคับ pull ทั้งโปรเจกต์ ให้ pre-pull image ที่ตรวจแล้วและเลือก **pull if not present** สำหรับการ Deploy
+
+## 3. ลง migration ก่อนสลับรุ่น Monitoring
+
+เก็บ backup ฐาน `search_console` แล้วเตรียมบัญชี `search_telemetry_writer` ตาม [คู่มือฐาน Console](console-database.md#ตั้งค่าและรัน-migration) และเพิ่มค่าการเชื่อมต่อ telemetry ให้ JSON ฝั่ง Search `3100` จาก `.env` ส่วนตัว
+
+ใช้ image migration จาก CI และไฟล์ `migration.json` ของบัญชี migrator รัน `plan` ก่อน, ตรวจรายการ `pending`, รัน `up` ครั้งเดียว แล้วรัน `plan` อีกครั้งให้เหลือ `pending: []` ถ้า `0010` ลงไปแล้ว รอบนี้ควรเหลือเพียง `0011_monitoring` ก่อน `up` ไม่เปิด profile `tools` ทิ้งไว้ในงาน Deploy ปกติ และไม่รัน migration ของฐานสินค้าในขั้นตอนนี้
+
+ตัวอย่างคำสั่งบน BPLUTONIX เมื่อมี Compose ที่ sync แล้วและมีไฟล์ตัวแปรโปรเจกต์ส่วนตัวที่ระบุ image และพาธครบ:
+
+```bash
+sudo docker compose -p search-console-local \
+  --env-file "$CONSOLE_DEPLOY_ENV" -f "$CONSOLE_COMPOSE" \
+  run --rm --no-deps migration dist/scripts/migrate-console-database.js plan
+```
+
+เปลี่ยน `plan` เป็น `up` หลังตรวจผล แล้วรัน `plan` เดิมซ้ำ `CONSOLE_DEPLOY_ENV` และ `CONSOLE_COMPOSE` ในตัวอย่างหมายถึงพาธไฟล์บน BPLUTONIX
+
+## 4. กด deploy และตรวจผล
+
+1. ใน Arcane กด **Sync from Git** เฉพาะเมื่อ Compose ใน Git เปลี่ยน แล้ว deploy โปรเจกต์ `search-console-local` (API และ worker) และอัปเดต `api` ของ `search-system` ให้ใช้ image ที่เลือก โดยคง image และ mount ของ `embedding` เดิม
+2. ตรวจ `/ready` พอร์ต `3190` และ `3100` เปิด Console ดูสถานะ worker แล้วยิง Search จริงหนึ่งคำขอ ทวนว่า Request ID เดียวกันอยู่ใน **คำขอ** และ **บันทึกระบบ**
+3. ถ้าจำเป็นต้องย้อน ให้คืน image reference และพาธ config ที่จดไว้ แล้ว deploy ใหม่เฉพาะโปรเจกต์ที่มีปัญหา เก็บ migration ที่ลงแล้วไว้; ไม่กดลบโปรเจกต์หรือเลือกสร้าง volume ใหม่
+
+รอบถัดไปไม่ต้อง SSH เพื่ออัปโหลดแพ็ก: เลือก image จาก CI run ที่ผ่าน เปลี่ยน reference ใน Arcane และกด Deploy เองตามเดิม ไม่ต้องรัน migration หาก release ไม่มี migration ใหม่

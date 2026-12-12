@@ -70,7 +70,7 @@ curl --fail http://127.0.0.1:3190/ready
 dc ps
 ```
 
-`/health` ตรวจว่า API ยังทำงาน; `/ready` ตรวจว่า Search พร้อม คิว worker ยืนยันโดยส่งงาน `verification` และดูสถานะ `completed` ตาม [คู่มือ Jobs API](console-jobs.md) ทดสอบการกู้คืนโดย `dc stop worker`, ส่งงานให้ค้าง `queued` แล้ว `dc up -d --no-build worker` งานเดิมต้องไปถึง `completed` โดยไม่ต้องส่งใหม่
+`/health` ตรวจว่า API ยังทำงาน; `/ready` ตรวจว่า Search พร้อม คิว worker ยืนยันโดยส่งงาน `verification` และดูสถานะ `completed` ตาม [คู่มือ Jobs API](console-jobs.md) ทดสอบการกู้คืนโดย `dc stop worker`, ส่งงานให้ค้าง `queued` แล้ว `dc up -d --no-build worker` งานเดิมต้องไปถึง `completed` โดยไม่ต้องส่งใหม่ Compose ตั้ง worker ให้กลับมาหลังออกจากโปรเซสหรือ Docker เริ่มใหม่ เว้นแต่ถูกสั่งหยุด งานแปลงเอกสารและ Embedding ที่ค้างอยู่ใช้ checkpoint ในคิวเพื่อทำต่อ
 
 เปิด `http://127.0.0.1:3190/console/` โดยไม่ต้องเปิด Vite หากใช้ HTTPS ให้เปิด `https://localhost:3443/console/` ตามหัวข้อด้านล่าง
 
@@ -93,4 +93,10 @@ dc ps
 
 4. เปิด `https://localhost:3443/console/` Browser จะใช้ origin เดียวกันสำหรับ static files, session, API และ SSE Proxy bind เฉพาะ `127.0.0.1` และส่ง SSE ทันที Console ใช้ session cookie `Secure` เมื่อ origin เป็น HTTPS ใช้ origin เดียวตลอดการสาธิตเพื่อให้การตรวจ Origin/CSRF ตรงกัน
 
-การตรวจในเครื่องผ่าน `docker compose config`, Fastify build และ HTTPS ผ่าน Caddy รวมถึงการทดสอบ entrypoints เป็นโปรเซส Node กับ PostgreSQL ชั่วคราว ยังไม่ได้ทดสอบ `docker compose build/up` บน Docker Engine
+## เข้า Console ผ่านเลข IP ของ Tailscale
+
+สำหรับ Console ทดสอบที่ต้องเข้าผ่านเลข IPv4 โดยตรง ตรวจว่าเครื่องมีเลขนั้นอยู่บน `tailscale0` แล้วตั้ง `CONSOLE_TAILSCALE_HTTP_ENABLED=true` และ `CONSOLE_ORIGIN=http://<Tailscale IPv4>:3190` ใน `.env` โดยไม่ใส่ `/console/` ต่อท้าย สร้าง `api.json` ที่พาธใหม่และ recreate เฉพาะ `api` ด้วยพาธนั้น
+
+Fastify จะฟังเฉพาะ IPv4 ที่ระบุแทน loopback และจะไม่รับ `0.0.0.0` ในโหมดนี้ เปิด `http://<Tailscale IPv4>:3190/console/` จากเครื่องที่อยู่ใน tailnet เดียวกัน การล็อกอินตรวจ origin ตาม URL ดังกล่าวและใช้ cookie สำหรับ HTTP; การเชื่อมต่อระหว่างเครื่องวิ่งผ่าน VPN
+
+การตรวจ local ก่อนเพิ่มโหมดนี้ผ่าน `docker compose config`, Fastify build และ HTTPS ผ่าน Caddy รวมถึงการทดสอบ entrypoints เป็นโปรเซส Node กับ PostgreSQL ชั่วคราว การเริ่ม Compose ของรุ่นที่ใช้ IP ต้องตรวจอีกครั้งบนเครื่องปลายทาง

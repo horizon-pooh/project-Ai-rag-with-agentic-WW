@@ -24,7 +24,7 @@ import {randomUUID} from "node:crypto";
 import {createSearchTelemetryWriter} from "../src/repositories/search-telemetry.repository.js";
 import {createConsoleTelemetryReader} from "../src/repositories/console-telemetry.repository.js";
 import type {SearchTelemetryEvent} from "../src/runtime/search-telemetry.js";
-import {createDemoCatalogWriter} from "../src/config/demo-catalog-writer.config.js";
+import {createDemoCatalogWriter,createProjectDocumentWorker} from "../src/config/demo-catalog-writer.config.js";
 import {AliasConflict,createConsoleAliasRepository} from "../src/repositories/console-aliases.repository.js";
 
 const exec=promisify(execFile);
@@ -32,7 +32,8 @@ const native=process.env.CONSOLE_DB_TEST_NATIVE==="1";
 const directory=resolve("migrations-console");
 const invalid={code:"CONSOLE_DB_IDENTITY_INVALID"};
 const migrationNames=["0001_console_schema","0002_admin_auth","0003_search_telemetry","0004_playground_history_source",
-  "0005_search_execution_trace","0006_durable_jobs","0007_embedding_job_options","0008_configuration_drafts","0009_configuration_activation"];
+  "0005_search_execution_trace","0006_durable_jobs","0007_embedding_job_options","0008_configuration_drafts","0009_configuration_activation",
+  "0010_document_batch_enqueue","0011_monitoring"];
 
 async function freePort() {
   const server=createServer();
@@ -65,12 +66,13 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
     await root.query(`CREATE ROLE search_console_migrator LOGIN PASSWORD '${migratorPass}';
       CREATE ROLE search_console_api LOGIN PASSWORD '${apiPass}';
       CREATE ROLE search_console_worker LOGIN PASSWORD '${workerPass}';
+      CREATE ROLE search_telemetry_writer LOGIN PASSWORD '${password()}';
       CREATE ROLE search_api LOGIN PASSWORD '${catalogPass}'`);
     await root.query("CREATE DATABASE search_console OWNER search_console_migrator");
     await root.query("CREATE DATABASE supabase_db_product");
     await root.query(`REVOKE ALL ON DATABASE search_console FROM PUBLIC;
       REVOKE ALL ON DATABASE supabase_db_product FROM PUBLIC;
-      GRANT CONNECT ON DATABASE search_console TO search_console_api,search_console_worker;
+      GRANT CONNECT ON DATABASE search_console TO search_console_api,search_console_worker,search_telemetry_writer;
       GRANT CONNECT ON DATABASE supabase_db_product TO search_api`);
     const catalog=await admin("supabase_db_product"),consoleAdmin=await admin("search_console");
     await catalog.query(`CREATE SCHEMA search_migrations;
@@ -91,6 +93,33 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
     const runtime=createConsoleDatabase(config);
     const cwd=join(temp,"cli");
     try {
+      await t.test("a second document API request leaves one catalog connection for the worker",async()=>{
+        const writerPass=password();
+        await root.query(`CREATE ROLE search_document_transform LOGIN CONNECTION LIMIT 2 PASSWORD '${writerPass}';
+          GRANT CONNECT ON DATABASE supabase_db_product TO search_document_transform`);
+        const env={
+          DATA_SOURCE:"postgres",
+          SEARCH_DATABASE_URL:`postgresql://search_api@127.0.0.1:${port}/supabase_db_product`,
+          SEARCH_DATABASE_PASSWORD:catalogPass,
+          CONSOLE_DOCUMENT_TRANSFORM_V5_ENABLED:"true",
+          CONSOLE_DOCUMENT_BATCH_ENABLED:"true",
+          CONSOLE_DOCUMENT_TRANSFORM_DATABASE_URL:`postgresql://search_document_transform@127.0.0.1:${port}/supabase_db_product`,
+          CONSOLE_DOCUMENT_TRANSFORM_DATABASE_PASSWORD:writerPass,
+        };
+        const api=createDemoCatalogWriter("projectDocuments",env,()=>{})!;
+        const worker=createProjectDocumentWorker(env,()=>{})!;
+        try {
+          const first=await api.connect();
+          const second=api.query("SELECT 1");
+          try {
+            assert.equal(api.waitingCount,1);
+            await worker.query("SELECT 1");
+          } finally {
+            first.release();
+            await second;
+          }
+        } finally {await Promise.all([api.end(),worker.end()]);}
+      });
       await t.test("planning only reads; runtime requires the migrated schema",async()=>{
         assert.deepEqual((await planConsoleMigrations(migrator,directory)).pending,migrationNames);
         const {rows:[schemas]}=await consoleAdmin.query("SELECT to_regnamespace('search_console') AS app,to_regnamespace('console_migrations') AS ledger");
@@ -119,7 +148,7 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
         const {rows:[ledger]}=await migrator.query(`SELECT
           (SELECT count(*)::int FROM console_migrations.checksums) AS checksums,
           (SELECT count(*)::int FROM console_migrations.pgmigrations) AS history`);
-        assert.deepEqual(ledger,{checksums:9,history:9});
+        assert.deepEqual(ledger,{checksums:migrationNames.length,history:migrationNames.length});
       });
       await t.test("runtime passes identity but cannot migrate, create objects or read the ledger",async()=>{
         assert.deepEqual(await runtime.check(),{database:"search_console",role:"search_console_api",readOnly:false});
@@ -242,8 +271,8 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
           }
         }
       });
-      await t.test("owner bootstraps once; real Console login, expiry, logout and audit use the separate DB",async()=>{
-        const adminPassphrase=password(),username="fixture-admin",origin="http://127.0.0.1:3000";
+      await t.test("owner bootstraps once with a short password; Console login, expiry, logout and audit use the separate DB",async()=>{
+        const adminPassphrase=password().slice(0,8),username="fixture-admin",origin="http://127.0.0.1:3000";
         const bootstrap=(name:string)=>execFileSync(process.execPath,
           ["--import",import.meta.resolve("tsx"),resolve("src/scripts/bootstrap-console-admin.ts"),name],
           {cwd,input:adminPassphrase+"\n",encoding:"utf8",timeout:6000,stdio:["pipe","pipe","pipe"]});
@@ -514,6 +543,14 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
           assert.equal(embeddingClaim?.id,embedding.json().job.id);
           assert.deepEqual(embeddingClaim?.options,embeddingOptions);
           assert.equal(await second.finish(embeddingClaim!,"completed"),true);
+          const write=await app.inject({method:"POST",url,headers:{...headers,"idempotency-key":"embedding-write-history"},
+            payload:{kind:"embedding",scope:"products",options:{...embeddingOptions,mode:"write"}}});
+          assert.equal(write.statusCode,201,write.body);
+          await submit("newer-verification-is-not-embedding-history","products");
+          const history=await app.inject({url:`${url}?view=embedding_writes&limit=1`,headers:{cookie}});
+          assert.equal(history.statusCode,200,history.body);
+          assert.deepEqual(history.json().items.map((item:{id:string})=>item.id),[write.json().job.id]);
+          assert.equal(history.json().next_after,null);
         } finally {
           stop.abort();
           try {await loop;}

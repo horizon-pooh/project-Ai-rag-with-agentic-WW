@@ -1,6 +1,6 @@
 import {readDatabaseConfig} from "../config/database.config.js";
 import {readConsoleDatabaseConfig,readConsoleMigrationConfig,readConsoleWorkerDatabaseConfig} from "../config/console-database.config.js";
-import {readConsoleAuthConfig} from "../config/console-auth.config.js";
+import {isTailscaleIPv4,readConsoleAuthConfig} from "../config/console-auth.config.js";
 import {readEmbeddingWorkerConfig} from "../config/embedding-worker.config.js";
 import {readToolApiConfig} from "../config/tool-api.config.js";
 import {readProductHybridConfig} from "../config/product-hybrid.config.js";
@@ -14,15 +14,18 @@ import {parse} from "dotenv";
 const modelKeys=SERVER_KEYS.filter(key=>key.startsWith("EMBEDDING_") || key==="LLAMA_EMBEDDING_API_KEY");
 const keys={
   api:[
-    ...SERVER_KEYS.filter(key=>!["NODE_ENV","HOST","PORT","DATA_SOURCE","SEARCH_API_ENABLED"].includes(key)),
-    "CONSOLE_DATABASE_URL","CONSOLE_DATABASE_PASSWORD","CONSOLE_DATABASE_POOL_MAX","CONSOLE_ORIGIN",
+    ...SERVER_KEYS.filter(key=>!["NODE_ENV","HOST","PORT","DATA_SOURCE","SEARCH_API_ENABLED"].includes(key) && !key.startsWith("SEARCH_TELEMETRY_")),
+    "CONSOLE_DATABASE_URL","CONSOLE_DATABASE_PASSWORD","CONSOLE_DATABASE_POOL_MAX","CONSOLE_ORIGIN","CONSOLE_TAILSCALE_HTTP_ENABLED",
     "CONSOLE_EMBEDDING_ENABLED",
     "CONSOLE_PRICE_SYNC_DEMO_ENABLED","CONSOLE_PRICE_SYNC_DATABASE_PASSWORD",
-    "CONSOLE_DOCUMENT_TRANSFORM_DEMO_ENABLED","CONSOLE_DOCUMENT_TRANSFORM_DATABASE_PASSWORD",
+    "CONSOLE_DOCUMENT_TRANSFORM_DEMO_ENABLED","CONSOLE_DOCUMENT_TRANSFORM_V5_ENABLED","CONSOLE_DOCUMENT_TRANSFORM_DATABASE_PASSWORD",
+    "CONSOLE_DOCUMENT_BATCH_ENABLED",
     "CONSOLE_ALIASES_DEMO_ENABLED","CONSOLE_ALIASES_DATABASE_PASSWORD",
   ],
   worker:[
     "CONSOLE_WORKER_DATABASE_URL","CONSOLE_WORKER_DATABASE_PASSWORD","CONSOLE_EMBEDDING_ENABLED",
+    "CONSOLE_DOCUMENT_TRANSFORM_V5_ENABLED",
+    "CONSOLE_DOCUMENT_BATCH_ENABLED","CONSOLE_DOCUMENT_TRANSFORM_DATABASE_URL","CONSOLE_DOCUMENT_TRANSFORM_DATABASE_PASSWORD",
     "EMBEDDING_WORKER_DATABASE_URL","EMBEDDING_WORKER_DATABASE_PASSWORD",...modelKeys,
   ],
   migration:["CONSOLE_MIGRATION_DATABASE_URL","CONSOLE_MIGRATION_DATABASE_PASSWORD"],
@@ -53,10 +56,20 @@ export function validateConsoleContainerEnvironment(raw:unknown,role:Role):Recor
     }
   }
   if(role==="api"){
-    Object.assign(values,{NODE_ENV:"development",HOST:"127.0.0.1",PORT:"3190",DATA_SOURCE:"postgres",
+    const vpnEnabled=values.CONSOLE_TAILSCALE_HTTP_ENABLED??"false";
+    if(vpnEnabled!=="true" && vpnEnabled!=="false")throw new Error("Invalid Console Tailscale mode");
+    let host="127.0.0.1";
+    if(vpnEnabled==="true"){
+      const origin=new URL(values.CONSOLE_ORIGIN??"");
+      if(origin.origin!==values.CONSOLE_ORIGIN || origin.protocol!=="http:" || origin.port!=="3190" || !isTailscaleIPv4(origin.hostname))
+        throw new Error("Require a Tailscale IPv4 Console origin with port 3190");
+      host=origin.hostname;
+    }
+    Object.assign(values,{NODE_ENV:"development",HOST:host,PORT:"3190",DATA_SOURCE:"postgres",
       SEARCH_API_ENABLED:"true",CONSOLE_DATABASE_ENABLED:"true",CONSOLE_WEB_ENABLED:"true"});
     const auth=readConsoleAuthConfig(values);
-    if(!["http://127.0.0.1:3190","https://localhost:3443"].includes(auth.origin))throw new Error("Require the local Console origin");
+    if(vpnEnabled==="false" && !["http://127.0.0.1:3190","https://localhost:3443"].includes(auth.origin))
+      throw new Error("Require the local Console origin");
     readConsoleDatabaseConfig(values);
     readDatabaseConfig(values);
     readToolApiConfig(values);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {ConsoleAuthError} from "../src/features/auth/console-auth-api.ts";
-import {createConsoleTransformationApi,parsePriceFile,parseTransformArticles,TransformationError} from "../src/features/transformation/console-transformation-api.ts";
+import {createConsoleTransformationApi,parsePriceFile,TransformationError} from "../src/features/transformation/console-transformation-api.ts";
 import {transformationHref,transformationLocation} from "../src/features/transformation/transformation-location.ts";
 import {consoleReturnPath} from "../src/app/return-path.ts";
 
@@ -26,11 +26,7 @@ test("Sync validates the file shape and preserves decimal strings including zero
   }
 });
 
-test("Transform accepts at most ten distinct Article IDs and both tab links survive sign-in",()=>{
-  assert.deepEqual(parseTransformArticles("100000,\n100001 100002"),[100000,100001,100002]);
-  for(const value of ["","100000,100000","90000","1e5","100000;100001",Array.from({length:11},(_,i)=>100000+i).join(" ")]){
-    assert.equal(parseTransformArticles(value),null);
-  }
+test("Sync and Search Document links survive sign-in",()=>{
   for(const step of ["sync","transform"] as const){
     const location=transformationLocation(new URLSearchParams({step}));
     assert.equal(location.step,step);

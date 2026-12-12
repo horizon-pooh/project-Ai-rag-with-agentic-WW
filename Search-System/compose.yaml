@@ -2,6 +2,7 @@ name: search-system
 services:
   api:
     image: ${SEARCH_API_IMAGE:?Set SEARCH_API_IMAGE to a revision-tagged image}
+    pull_policy: "${SEARCH_API_PULL_POLICY:-missing}"
     build:
       context: .
       target: runtime
@@ -41,6 +42,7 @@ services:
 
   embedding:
     image: ${SEARCH_EMBEDDING_IMAGE:?Set SEARCH_EMBEDDING_IMAGE to a revision-tagged image}
+    pull_policy: "${SEARCH_EMBEDDING_PULL_POLICY:-missing}"
     build:
       context: ./deploy/embedding
       target: runtime

@@ -22,6 +22,10 @@ export type EmbeddingOptions={
 } & Record<keyof typeof budgets,number>;
 export type EmbeddingSubmission={kind:"embedding";scope:JobScope;options:EmbeddingOptions};
 const selectedEmbeddingKind="product_embedding_selection";
+const documentBatchKind="product_document_batch";
+const embeddingBatchKind="product_embedding_batch";
+export type BatchKind="transform"|"embeddings";
+const batchKinds={transform:documentBatchKind,embeddings:embeddingBatchKind};
 
 const matches=(value:unknown,pattern:RegExp):value is string=>typeof value==="string" && pattern.test(value);
 const cursor=(value:unknown):value is string|null=>value===null ||
@@ -64,9 +68,20 @@ function job(value:unknown) {
   const selected=record(value.options)?value.options.products:undefined;
   if(value.kind===selectedEmbeddingKind && (!Array.isArray(selected) || selected.length<1 || selected.length>10))
     throw new Error("Invalid reviewed product selection");
+  const kind=value.kind===documentBatchKind?"transform":value.kind===embeddingBatchKind?"embeddings":null;
+  let batch:{kind:BatchKind;total:number;size:number;written:number;skipped:number;exhausted:boolean}|null=null;
+  if(kind){
+    const progress=record(value.checkpoint)?value.checkpoint[kind==="transform"?"documents":"embeddings"]:null;
+    if(!record(progress) || !within(progress.total,100_000) || !within(progress.size,10) ||
+      !count(progress.written) || typeof progress.exhausted!=="boolean")throw new Error("Invalid batch progress");
+    const skipped=kind==="transform"?0:progress.skipped;
+    if(!count(skipped) || progress.written+skipped>progress.total)throw new Error("Invalid batch result");
+    batch={kind,total:progress.total,size:progress.size,written:progress.written,skipped,exhausted:progress.exhausted};
+  }
   return {id:value.id,number:value.number,kind:value.kind,scope:value.scope,state:value.state,attempt:value.attempt,
     leaseUntil:value.lease_until,createdAt:value.created_at,updatedAt:value.updated_at,
     options:value.options===null?null:options(value.options),checkpoint:checkpoint(value.checkpoint),
+    batch,
     products:Array.isArray(selected)?selected.map((item:unknown)=>{
       if(!record(item) || !count(item.article_id) || !/^1[0-9]{5}$/.test(String(item.article_id)))throw new Error("Invalid reviewed product");
       return item.article_id;
@@ -134,11 +149,37 @@ export function createConsoleJobsApi(fetcher:typeof fetch=fetch) {
     return {body,created:response.status===201};
   }
   return {
-    async list(signal:AbortSignal,after:string|null) {
+    async list(signal:AbortSignal,after:string|null,view?:"embedding_writes"|"document_batches") {
       if(!cursor(after))throw new Error("Invalid jobs cursor");
-      const body=await readMonitoring(fetcher,`jobs${after?`?after=${after}`:""}`,signal);
+      const query=new URLSearchParams();
+      if(after)query.set("after",after);
+      if(view)query.set("view",view);
+      const body=await readMonitoring(fetcher,`jobs${query.size?`?${query}`:""}`,signal);
       if(!Array.isArray(body.items) || body.items.length>50 || !cursor(body.next_after))throw new Error("Invalid jobs page");
-      return {items:body.items.map(job),next:body.next_after};
+      const items=body.items.map(job);
+      if(view==="embedding_writes" && items.some(item=>item.options?.mode!=="write" || !["embedding",selectedEmbeddingKind,embeddingBatchKind].includes(item.kind)))
+        throw new Error("Unexpected row in embedding history");
+      if(view==="document_batches" && items.some(item=>item.kind!==documentBatchKind))throw new Error("Unexpected row in document jobs");
+      return {items,next:body.next_after};
+    },
+    async batchActivity(signal:AbortSignal) {
+      const body=await readMonitoring(fetcher,"jobs/batch-activity",signal);
+      if(!Array.isArray(body.items) || body.items.length>2)throw new Error("Invalid batch activity");
+      const rounds:Record<BatchKind,ConsoleJob|null>={transform:null,embeddings:null};
+      for(const item of body.items.map(job)){
+        if(!item.batch || rounds[item.batch.kind])throw new Error("Invalid batch activity row");
+        rounds[item.batch.kind]=item;
+      }
+      return rounds;
+    },
+    async submitBatch(kind:BatchKind,total:number,size:number,key:string,csrf:string,signal:AbortSignal) {
+      if(!within(total,100_000) || !within(size,10) || !matches(key,/^[A-Za-z0-9_-]{1,80}$/))
+        throw new Error("Invalid document batch settings");
+      const {body}=await post(kind==="transform"?"/document-batch":"/embedding-batch",csrf,{total,size},signal,key);
+      const item=job(body.job);
+      if(item.kind!==batchKinds[kind] || item.batch?.total!==total || item.batch.size!==size)
+        throw new Error("Mismatched batch submission");
+      return item;
     },
     async detail(signal:AbortSignal,id:string,before:string|null) {
       if(!jobIdPattern.test(id) || !cursor(before))throw new Error("Invalid job detail selector");
@@ -158,14 +199,6 @@ export function createConsoleJobsApi(fetcher:typeof fetch=fetch) {
         JSON.stringify(item.options)!==JSON.stringify(payload.options))throw new Error("Mismatched job submission");
       return item;
     },
-    async previewProducts(articleIds:number[],key:string,csrf:string,signal:AbortSignal) {
-      const {body}=await post("/product-preview",csrf,{article_ids:articleIds},signal,key);
-      const item=job(body.job);
-      if(item.kind!==selectedEmbeddingKind || item.options?.mode!=="dry_run" ||
-        !item.products || item.products.length!==articleIds.length || articleIds.some(id=>!item.products?.includes(id)))
-        throw new Error("Mismatched reviewed product preview");
-      return item;
-    },
     async writeReviewedProducts(preview:ConsoleJob,csrf:string,signal:AbortSignal) {
       if(!canWriteReviewedProducts(preview))throw new Error("Invalid reviewed job");
       const {body}=await post(`/${preview.id}/write-reviewed-products`,csrf,{},signal);
@@ -178,7 +211,8 @@ export function createConsoleJobsApi(fetcher:typeof fetch=fetch) {
       if(!jobIdPattern.test(current.id) || availableJobAction(current.state)!==action)throw new Error("Invalid job control");
       const {body,created}=await post(`/${current.id}/${action}`,csrf,{attempt:current.attempt},signal);
       const item=job(body.job);
-      if(created || item.id!==current.id || item.attempt!==current.attempt)throw new Error("Mismatched job control");
+      if(created || item.id!==current.id || (item.attempt!==current.attempt &&
+        !(current.batch && action==="cancel" && item.attempt>current.attempt)))throw new Error("Mismatched job control");
       return item;
     },
   };

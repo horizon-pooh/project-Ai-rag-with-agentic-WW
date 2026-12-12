@@ -1,6 +1,6 @@
 import {count,oneOf,readMonitoring,record,timestamp,type JsonObject} from "./console-monitoring-client.ts";
 const dependencyStatuses=["disabled","checking","ready","unavailable"] as const;
-const dependencyReasons=["identity_invalid","schema_unavailable","check_failed"] as const;
+const dependencyReasons=["identity_invalid","schema_unavailable","check_failed","heartbeat_missing"] as const;
 
 function dependency(value:unknown) {
   if(!record(value) || !oneOf(value.status,dependencyStatuses) ||
@@ -21,6 +21,8 @@ function status(value:JsonObject) {
       catalog:dependency(readiness.dependencies.catalog),
       console:dependency(readiness.dependencies.console),
       embedding:dependency(readiness.dependencies.embedding),
+      worker:readiness.dependencies.worker===undefined?undefined:dependency(readiness.dependencies.worker),
+      search:readiness.dependencies.search===undefined?undefined:dependency(readiness.dependencies.search),
     },
     stream:stream.status,
   };

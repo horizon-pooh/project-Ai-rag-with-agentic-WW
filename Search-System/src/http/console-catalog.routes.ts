@@ -7,6 +7,7 @@ import {
   catalogCategoryParams,catalogCategoryResponse,catalogDocumentResponse,catalogEmbeddingResponse,
   catalogEmptyQuery,catalogErrors,catalogProductParams,catalogProductResponse,categoryListQuery,
   categoryListResponse,productListQuery,productListResponse,productReadinessQuery,productReadinessResponse,
+  projectEmbeddingCandidatesQuery,projectEmbeddingCandidatesResponse,
 } from "../schemas/console-catalog.schema.js";
 import {executeSearchRequest} from "./search-execution.js";
 
@@ -14,11 +15,11 @@ type ProductsQuery={q?:string;category_id?:string;include_descendants?:"true"|"f
   min_price?:string;max_price?:string;after?:string;limit?:string};
 type CategoriesQuery={q?:string;parent_id?:string;after?:string;limit?:string};
 const envelope=(request:FastifyRequest,status:string)=>({version:"1",request_id:request.id,status});
-
 export const consoleCatalogPlugin:FastifyPluginAsync<{
-  reader?:ConsoleCatalogReader;authorize:(request:FastifyRequest)=>Promise<unknown>;deadlineMs:number;
+  reader?:ConsoleCatalogReader;authorize:(request:FastifyRequest)=>Promise<{token:string}|null>;deadlineMs:number;
   actions:{documents:boolean;embeddings:boolean};
-}>=async(app,{reader,authorize,deadlineMs,actions})=>{
+  projectDocuments?:boolean;
+}>=async(app,{reader,authorize,deadlineMs,actions,projectDocuments})=>{
   app.addHook("onRequest",async(request,reply)=>{
     if(!await authorize(request))return reply.code(401).send(envelope(request,"unauthorized"));
   });
@@ -59,6 +60,14 @@ export const consoleCatalogPlugin:FastifyPluginAsync<{
     }));
   });
 
+  app.get<{Querystring:{after?:string;limit?:string}}>("/project-embedding-candidates",{schema:{
+    querystring:projectEmbeddingCandidatesQuery,response:{200:projectEmbeddingCandidatesResponse,...catalogErrors},
+  }},(request,reply)=>{
+    const {after="99999",limit="10"}=request.query;
+    return respond(request,reply,async(db,execution)=>projectDocuments?
+      {project:true,...await db.projectEmbeddingCandidates(Number(after),Number(limit),execution)}:
+      {project:false,total:null,ids:[],next_after:null});
+  });
   app.get<{Params:{article_id:string}}>("/products/:article_id",{schema:{params:catalogProductParams,querystring:catalogEmptyQuery,
     response:{200:catalogProductResponse,...catalogErrors}}},(request,reply)=>respond(request,reply,async(db,execution)=>{
       const item=await db.product(Number(request.params.article_id),execution);

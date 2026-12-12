@@ -23,11 +23,11 @@ export function retryDelay(error:unknown,attempt:number,maxAttempts:number):numb
 }
 export async function runEmbeddingBackfill(input:{repo:EmbeddingBackfillRepository;provider:BackfillProvider;profile:EmbeddingProfile;
  configurationHash:string;artifactSha256:string;options:BackfillOptions;write:boolean;signal?:AbortSignal;
- durable?:DurableBackfill;deadlineMs?:number;products?:ReviewedProduct[]}) {
+  durable?:DurableBackfill;deadlineMs?:number;products?:ReviewedProduct[];skipCoverage?:boolean}) {
  const {repo,provider,profile,options:o}=input;validateBackfillOptions(o);
  if(input.write && o.limit>1000)throw new Error("Write run limited to1000 documents; use repeated resumable runs");
  await repo.assertModel(o.modelId,profile,input.artifactSha256);
- const coverageBefore=await repo.coverage(o.kind,o.modelId);
+  const coverageBefore=input.skipCoverage?{total:0,fresh:0,pending:0,failed:0,stale:0}:await repo.coverage(o.kind,o.modelId);
  const start=performance.now(),controller=new AbortController();
  const cancel=()=>controller.abort();input.signal?.addEventListener("abort",cancel,{once:true});if(input.signal?.aborted)cancel();
  const remaining=input.deadlineMs===undefined?o.maxSeconds*1000:input.deadlineMs-Date.now();
@@ -42,7 +42,7 @@ export async function runEmbeddingBackfill(input:{repo:EmbeddingBackfillReposito
   scanned:0,eligible:0,over_context:0,invalid_source:0,invalid_input:0,total_tokens:0,max_document_tokens:0,
   claimed:0,ready:0,failed:0,lost_lease:0,claim_skipped:0,embedding_requests:0,successful_provider_attempts:0,embedding_tokens:0,
   stopped:"source_exhausted",issues:[] as Array<{id:string;code:string;tokens?:number}>,issues_truncated:false,
-  elapsed_ms:0,next_after:input.options.after??null as string|null,coverage_before:coverageBefore,coverage_after:{...coverageBefore}};
+   elapsed_ms:0,next_after:input.options.after??null as string|null,coverage_before:coverageBefore,coverage_after:coverageBefore};
  const issue=(doc:SourceDocument,code:string,tokens?:number)=>{
   if(report.issues.length<200)report.issues.push({id:doc.id,code,...(tokens===undefined?{}:{tokens})});else report.issues_truncated=true;
  };
@@ -121,7 +121,7 @@ export async function runEmbeddingBackfill(input:{repo:EmbeddingBackfillReposito
     report.stopped=stopReason();done=true;
    }
   if(!done && report.scanned>=o.limit)report.stopped="document_limit";
-  report.next_after=after;report.coverage_after=await repo.coverage(o.kind,o.modelId);report.elapsed_ms=Math.round(performance.now()-start);
+   report.next_after=after;report.coverage_after=input.skipCoverage?coverageBefore:await repo.coverage(o.kind,o.modelId);report.elapsed_ms=Math.round(performance.now()-start);
   return report;
  }finally{clearTimeout(timer);input.signal?.removeEventListener("abort",cancel);}
 }

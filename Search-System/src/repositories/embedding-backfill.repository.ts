@@ -2,6 +2,7 @@ import {randomUUID} from "node:crypto";
 import type {PoolClient} from "pg";
 import {embeddingConfigurationHash} from "../config/embedding.config.js";
 import type {EmbeddingProfile} from "../embeddings/embedding.types.js";
+import {projectProductTemplate} from "../services/project-product-document.js";
 import {verifiedModelSettings,type DocumentKind,type SourceDocument,type ClaimedDocument,type ReviewedProduct} from "../embeddings/backfill.types.js";
 type Database=Pick<PoolClient,"query">;
 // Identifiers come only from this closed map. All caller values remain SQL parameters.
@@ -14,6 +15,30 @@ const idParam=(kind:DocumentKind)=>kind==="product"?"$1::integer":"$1::text";
 export class EmbeddingBackfillRepository {
  private selected:{id:string;signature:string}|undefined;
  constructor(readonly db:Database){}
+ async projectBatch(after:string|null,size:number,modelId:string) {
+  const {rows}=await this.db.query<Pick<SourceDocument,"id"|"hash"|"template">>(`
+    SELECT d.product_id::text AS id,d.content_hash AS hash,d.template_version AS template
+    FROM public.product_search_documents d
+    JOIN public.products p ON p.id=d.product_id
+    LEFT JOIN public.product_embeddings e ON e.product_id=d.product_id AND e.model_id=$3
+    WHERE p.status='published' AND p.id BETWEEN 100000 AND 199999 AND p.id>coalesce($1::int,99999)
+      AND d.template_version=$4 AND d.embedding_text ~ '[^[:space:]]'
+      AND (e.model_id IS NULL OR e.status<>'ready' OR e.content_hash IS DISTINCT FROM d.content_hash
+        OR e.template_version IS DISTINCT FROM d.template_version)
+    ORDER BY p.id LIMIT $2`,[after,size,modelId,projectProductTemplate]);
+  return rows;
+ }
+ async projectBatchRetryAt(ids:readonly string[],modelId:string) {
+  const {rows:[row]}=await this.db.query<{retry_at:Date|null}>(`
+    SELECT min(greatest(e.next_retry_at,e.lease_until)) AS retry_at
+    FROM public.product_embeddings e
+    JOIN public.product_search_documents d ON d.product_id=e.product_id
+      AND d.content_hash=e.content_hash AND d.template_version=e.template_version
+    WHERE e.product_id=ANY($1::integer[]) AND e.model_id=$2 AND d.template_version=$3
+      AND e.status IN ('pending','failed') AND e.attempt_count<3
+      AND greatest(e.next_retry_at,e.lease_until)>clock_timestamp()`,[ids,modelId,projectProductTemplate]);
+  return row?.retry_at??null;
+ }
  async assertModel(modelId:string,profile:EmbeddingProfile,sha:string):Promise<void> {
   if(!/^EM\d{4}$/.test(modelId))throw new Error("Invalid model ID");
   this.selected=undefined;

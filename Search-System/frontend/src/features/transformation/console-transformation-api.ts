@@ -1,6 +1,6 @@
 import {ConsoleAuthError,consoleApiPrefix} from "../auth/console-auth-api.ts";
 import {articleId,categoryId} from "../catalog/catalog-location.ts";
-import {count,oneOf,record,timestamp,type JsonObject} from "../monitoring/console-monitoring-client.ts";
+import {count,oneOf,readMonitoring,record,timestamp,type JsonObject} from "../monitoring/console-monitoring-client.ts";
 
 export const priceFileLimit=16_384;
 const pricePattern=/^(?:0|[1-9][0-9]{0,11})\.[0-9]{2}$/;
@@ -43,12 +43,6 @@ export function parsePriceFile(source:string):PriceFile|null {
     }
     return {version:1,items};
   } catch {return null;}
-}
-
-export function parseTransformArticles(source:string):number[]|null {
-  const ids=source.trim().split(/[\s,]+/);
-  if(ids.length>10 || new Set(ids).size!==ids.length || !ids.every(id=>articleId.test(id)))return null;
-  return ids.map(Number);
 }
 
 function previewDetails(body:JsonObject,requestId:string):PreviewBase {
@@ -114,6 +108,26 @@ export function createConsoleTransformationApi(fetcher:typeof fetch=fetch) {
     return {body,requestId};
   }
   return {
+    async documentCandidates(signal:AbortSignal,after:number|null=null,limit=10) {
+      const query=new URLSearchParams({limit:String(limit)});
+      if(after!==null)query.set("after",String(after));
+      const body=await readMonitoring(fetcher,`transform/documents/candidates?${query}`,signal);
+      const {template,total,ids,next_after:next,background}=body;
+      if(!(template===null || oneOf(template,["demo","project"])) || !count(total) ||
+        !Array.isArray(ids) || ids.length>limit || !ids.every(boundedArticle) ||
+        !(next===null || boundedArticle(next) && next===ids.at(-1)))
+        throw new Error("Invalid document candidates");
+      return {template,total,ids,next,background:background===true};
+    },
+    async documentHistory(signal:AbortSignal) {
+      const body=await readMonitoring(fetcher,"transform/documents/history",signal);
+      if(!Array.isArray(body.items) || body.items.length>20)throw new Error("Invalid document history");
+      return body.items.map((item:unknown)=>{
+        if(!record(item) || typeof item.run_id!=="string" || !count(item.changed) || !item.changed || !timestamp(item.updated_at))
+          throw new Error("Invalid document history row");
+        return {id:item.run_id,changed:item.changed,updatedAt:item.updated_at};
+      });
+    },
     async previewPrices(input:PriceFile,csrf:string,signal:AbortSignal) {
       const {body,requestId}=await post("sync","preview",input,csrf,signal);
       if(!Array.isArray(body.changes) || body.changes.length!==input.items.length)throw new Error("Invalid price preview");
@@ -126,9 +140,9 @@ export function createConsoleTransformationApi(fetcher:typeof fetch=fetch) {
       });
       return {...previewDetails(body,requestId),changes,changed:changes.filter(item=>item.price!==item.previous_price).length};
     },
-    async previewDocuments(ids:number[],csrf:string,signal:AbortSignal,onlyMissing=false) {
+    async previewDocuments(ids:number[],csrf:string,signal:AbortSignal,onlyMissing=false,runId?:string) {
       const {body,requestId}=await post("transform","preview",{
-        article_ids:ids,...(onlyMissing?{only_missing:true}:{}),
+        article_ids:ids,...(onlyMissing?{only_missing:true}:{}),...(runId?{run_id:runId}:{}),
       },csrf,signal);
       if(!Array.isArray(body.items) || body.items.length!==ids.length)throw new Error("Invalid document preview");
       const items=body.items.map(transformItem);
@@ -149,4 +163,3 @@ export function createConsoleTransformationApi(fetcher:typeof fetch=fetch) {
 }
 
 export type PricePreview=Awaited<ReturnType<ReturnType<typeof createConsoleTransformationApi>["previewPrices"]>>;
-export type DocumentPreview=Awaited<ReturnType<ReturnType<typeof createConsoleTransformationApi>["previewDocuments"]>>;

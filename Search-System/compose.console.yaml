@@ -8,7 +8,7 @@ x-local-runtime: &local-runtime
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
   stop_grace_period: 30s
-  pull_policy: never
+  pull_policy: "${CONSOLE_LOCAL_PULL_POLICY:-never}"
   logging:
     driver: json-file
     options:
@@ -33,7 +33,19 @@ services:
         bind:
           create_host_path: false
     healthcheck:
-      test: [CMD, node, -e, "fetch('http://127.0.0.1:3190/health', {signal: AbortSignal.timeout(2000), redirect: 'error'}).then(async r => {const b = await r.json(); if (!r.ok || b.service !== 'search-system' || b.status !== 'ok') process.exitCode = 1;}).catch(() => {process.exitCode = 1;})"]
+      test:
+        - CMD
+        - node
+        - --input-type=module
+        - -e
+        - |
+          import {loadConsoleContainerEnvironment} from './dist/deployment/console-container-config.js';
+          try {
+            const {HOST, PORT} = await loadConsoleContainerEnvironment(process.env.CONSOLE_API_CONFIG_FILE, 'api');
+            const response = await fetch('http://' + HOST + ':' + PORT + '/health', {signal: AbortSignal.timeout(2000), redirect: 'error'});
+            const body = await response.json();
+            if (!response.ok || body.service !== 'search-system' || body.status !== 'ok') process.exitCode = 1;
+          } catch {process.exitCode = 1;}
       interval: 10s
       timeout: 4s
       start_period: 20s
@@ -41,6 +53,7 @@ services:
 
   worker:
     <<: *local-runtime
+    restart: unless-stopped
     image: ${CONSOLE_LOCAL_RUNTIME_IMAGE:?Set a local revision-tagged runtime image}
     command: ["node", "dist/scripts/run-console-worker.js"]
     environment:

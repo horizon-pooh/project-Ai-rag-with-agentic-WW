@@ -110,6 +110,7 @@ export function createProductFactsRepository(client: CatalogClient) {
     async findManyWithEvidence(ids: readonly number[]): Promise<Omit<CatalogProductDetails,"content_sections">[]> {
       return (await load(ids,false)).map(({content_sections:_,...details})=>details);
     },
+    async findManyWithContent(ids:readonly number[]):Promise<CatalogProductDetails[]> {return load(ids,true);},
     async findDetails(article: number): Promise<CatalogProductDetails | null> { assertArticle(article);return (await load([article],true))[0]??null; },
   };
 }

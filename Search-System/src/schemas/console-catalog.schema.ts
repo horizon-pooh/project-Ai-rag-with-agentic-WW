@@ -26,6 +26,9 @@ export const productReadinessResponse=objectSchema({...ok,
   items:{type:"array",items:objectSchema({article_id:article,name_th:text,name_en:nullable(text),category_id:category})},
   next_after:nullable(article),
 });
+export const projectEmbeddingCandidatesQuery=objectSchema({after:articleText,limit:pageLimit},[]);
+export const projectEmbeddingCandidatesResponse=objectSchema({...ok,project:bool,total:nullable(count),
+  ids:{type:"array",items:article},next_after:nullable(article)});
 export const productListQuery=objectSchema({
   q:nonBlankText(100),category_id:category,brand_id:brand,include_descendants:{enum:["true","false"]},
   min_price:decimal,max_price:decimal,after:articleText,limit:pageLimit,

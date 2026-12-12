@@ -1,4 +1,4 @@
-import {useCallback,useEffect,useRef,useState} from "react";
+import {useCallback,useEffect,useRef,useState,type ReactNode} from "react";
 import {Link} from "react-router-dom";
 import {Panel} from "../../shared/components.tsx";
 import {useSnapshot} from "../monitoring/console-monitoring-hooks.tsx";
@@ -26,7 +26,7 @@ const stops={source_exhausted:"jobSourceExhausted",token_budget:"jobTokenBudget"
   document_limit:"jobDocumentLimit",model_mismatch:"embeddingModelUnavailable",invalid_configuration:"jobInvalidConfiguration",
   invalid_response:"jobInvalidResponse",cancelled:"jobCancelled"} as const;
 
-export function JobScopeLabel({scope,t}:{scope:JobScope;t:Translate}){
+function JobScopeLabel({scope,t}:{scope:JobScope;t:Translate}){
   return t(scope==="products"?"catalogProducts":"catalogCategories");
 }
 const modeLabel=(mode:EmbeddingOptions["mode"],t:Translate)=>t(mode==="dry_run"?"jobDryRun":"jobWrite");
@@ -37,7 +37,38 @@ function JobStatus({state,t}:{state:ConsoleJob["state"];t:Translate}){
   return <span className={`badge badge-${tone}`}>{t(states[state])}</span>;
 }
 
-export function EmbeddingSettings({options,t}:{options:EmbeddingOptions;t:Translate}){
+const skeletonLines={number:["number"],row:["medium"],history:["wide","medium","wide"],form:["wide","short","controls","controls"]} as const;
+export function BatchSkeleton({shape,t}:{shape:keyof typeof skeletonLines;t:Translate}){
+  return <span className={`batch-skeleton batch-skeleton-${shape}`} role="status" aria-label={t("loading")}>
+    {skeletonLines[shape].map((line,index)=><span key={index} className={`batch-placeholder batch-placeholder-${line}`} aria-hidden="true"/>)}
+  </span>;
+}
+
+export function BatchStatusRow({title,done,total,state,stop,busy,locale,t,children}:{
+  title:string;done:number;total:number;state:ConsoleJob["state"];stop?:()=>void;busy:boolean;
+  locale:Locale;t:Translate;children?:ReactNode;
+}){
+  return <div className="log-actions">
+    <strong>{title}</strong>
+    <span>{done.toLocaleString(locale)}/{total.toLocaleString(locale)} {t("batchProducts")}</span>
+    <JobStatus state={state} t={t}/>
+    {children}
+    {stop && (state==="queued" || state==="running") &&
+      <button className="button" type="button" disabled={busy} onClick={stop}>{t("batchStop")}</button>}
+  </div>;
+}
+
+export function HistoryRowContent({title,scope,time,countLabel,count,status,t,locale}:{
+  title:string;scope:JobScope;time:string;countLabel:string;count:number;status:ReactNode;t:Translate;locale:Locale;
+}){
+  return <>
+    <span><strong>{title}</strong><br/><JobScopeLabel scope={scope} t={t}/> · <time dateTime={time}>{date(time,locale)}</time></span>
+    <span>{countLabel}: {count.toLocaleString(locale)}</span>
+    <span>{status}</span>
+  </>;
+}
+
+function EmbeddingSettings({options,t}:{options:EmbeddingOptions;t:Translate}){
   return <dl className="log-meta catalog-fields">
     <div><dt>{t("catalogModelId")}</dt><dd><code>{options.model_id}</code></dd></div>
     <div><dt>{t("catalogConfigurationHash")}</dt><dd><code>{options.configuration_hash}</code></dd></div>
@@ -53,8 +84,8 @@ function SnapshotNote({kind,t}:{kind:"loading"|"unknown"|"current"|"lastKnown";t
   return <p role="status">{kind==="lastKnown"?`${t("lastKnown")}: `:""}{t(kind==="loading"?"loading":"requestFailed")}</p>;
 }
 
-export function JobList({location,t,locale,recheck,refreshVersion}:Common & {refreshVersion:number}){
-  const load=useCallback((signal:AbortSignal)=>api.list(signal,location.after),[location.after]);
+export function EmbeddingHistory({location,t,locale,recheck,refreshVersion}:Common & {refreshVersion:number}){
+  const load=useCallback((signal:AbortSignal)=>api.list(signal,location.after,"embedding_writes"),[location.after]);
   const {value,refresh}=useSnapshot(load,5_000,recheck);
   const version=useRef(refreshVersion);
   useEffect(()=>{
@@ -63,17 +94,16 @@ export function JobList({location,t,locale,recheck,refreshVersion}:Common & {ref
     refresh();
   },[refreshVersion,refresh]);
   const page="data" in value?value.data:null;
-  return <Panel title={t("jobsTab")}>
-    <button className="button" type="button" onClick={refresh}>{t("catalogRefresh")}</button>
-    <SnapshotNote kind={value.kind} t={t}/>
-    {page?.items.length===0 && <p>{t("jobEmpty")}</p>}
+  return <Panel title={t("batchEmbeddingHistory")}>
+    {value.kind==="loading"?<BatchSkeleton t={t} shape="history"/>:<SnapshotNote kind={value.kind} t={t}/>}
+    {page?.items.length===0 && <p>{t("batchEmbeddingHistoryEmpty")}</p>}
     {!!page?.items.length && <ul className="log-list">{page.items.map(item=><li key={item.id}>
       <Link className="log-row catalog-row" preventScrollReset
         aria-current={item.id===location.jobId?"true":undefined}
         to={transformationHref(location,{jobId:item.id,before:null})}>
-        <span><strong>#{item.number} · {item.options?modeLabel(item.options.mode,t):item.kind==="verification"?t("jobVerification"):item.kind}</strong>
-          <br/><JobScopeLabel scope={item.scope} t={t}/> · {date(item.createdAt,locale)}</span>
-        <span><JobStatus state={item.state} t={t}/></span>
+        <HistoryRowContent title={t("batchEmbeddings")} scope={item.scope} time={item.createdAt}
+          countLabel={t("jobReady")} count={item.batch?.written??item.checkpoint?.progress.find(entry=>entry.key==="ready")?.n??0}
+          status={<JobStatus state={item.state} t={t}/>} t={t} locale={locale}/>
       </Link>
     </li>)}</ul>}
     <div className="log-actions log-page-nav">
@@ -94,7 +124,9 @@ export function JobDetail({location,id,t,locale,recheck,busy,control,startWrite}
   useEffect(()=>{heading.current?.focus({preventScroll:true});},[id]);
   const data="data" in value?value.data:undefined;
   const job=data?.job;
-  const action=job && value.kind==="current"?availableJobAction(job.state):null;
+  const action=job && value.kind==="current" &&
+    !(job.batch && job.state==="failed" && (job.batch.exhausted || job.batch.written+job.batch.skipped>=job.batch.total))?
+      availableJobAction(job.state):null;
   const write=job && value.kind==="current" && (!!reviewedWrite(job) || canWriteReviewedProducts(job));
   const confirming=review?.attempt===job?.attempt?review?.action:null;
   const checkpoint=job?.checkpoint;
@@ -105,7 +137,7 @@ export function JobDetail({location,id,t,locale,recheck,busy,control,startWrite}
       <Link className="button" to={transformationHref(location,{jobId:null,before:null})}>{t("catalogBack")}</Link>
       <button className="button" type="button" onClick={refresh}>{t("catalogRefresh")}</button>
     </div>
-    <SnapshotNote kind={value.kind} t={t}/>
+    {value.kind==="loading"?<BatchSkeleton t={t} shape="history"/>:<SnapshotNote kind={value.kind} t={t}/>}
     {data===null && <p>{t("jobMissing")}</p>}
     {job && data && <>
       <dl className="log-meta catalog-fields">
@@ -132,9 +164,12 @@ export function JobDetail({location,id,t,locale,recheck,busy,control,startWrite}
         {t(actions[action])}
       </button>}
       <h3>{t("jobProgress")}</h3>
-      {job.products?<p>{t("productSelected")}: {job.products.map(id=><code key={id} className="readiness-article">{id}</code>)}</p>:
+      {job.batch?<BatchStatusRow title={t(job.batch.kind==="transform"?"batchDocuments":"batchEmbeddings")} state={job.state}
+        done={job.batch.written} total={job.batch.total} busy={busy} locale={locale} t={t}>
+        {job.batch.skipped>0 && <span>{t("batchNotWritten")}: {job.batch.skipped.toLocaleString(locale)}</span>}
+      </BatchStatusRow>:job.products?<p>{t("productSelected")}: {job.products.map(id=><code key={id} className="readiness-article">{id}</code>)}</p>:
         job.options && <p>{t("jobTotalUnknown")}</p>}
-      {!checkpoint?.progress.length && !checkpoint?.step && <p>{t("jobNoProgress")}</p>}
+      {!job.batch && !checkpoint?.progress.length && !checkpoint?.step && <p>{t("jobNoProgress")}</p>}
       {checkpoint && <dl className="log-meta catalog-fields">
         {checkpoint.step && <div><dt>{t("jobCheckpoint")}</dt><dd>{t(checkpoint.step==="started"?"jobVerificationStarted":"jobVerified")}</dd></div>}
         {checkpoint.progress.map(({key,n})=><div key={key}><dt>{t(progressLabels[key])}</dt><dd>{n}</dd></div>)}

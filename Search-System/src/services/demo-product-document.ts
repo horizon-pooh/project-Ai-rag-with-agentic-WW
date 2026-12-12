@@ -16,10 +16,10 @@ export const sha256=(value:string)=>createHash("sha256").update(value,"utf8").di
 const clean=(value:string|null)=>value?.normalize("NFC").trim().replace(/\s+/gu," ")??"";
 const byId=(left:string,right:string)=>left<right?-1:left>right?1:0;
 
-export function buildDemoProductDocument(details:Omit<CatalogProductDetails,"content_sections">,
+export function productDocumentRaw(details:Omit<CatalogProductDetails,"content_sections">,
   aliases:readonly string[],administratorAliases:readonly string[]) {
   const p=details.product;
-  const raw={
+  return {
     article_id:p.article_id,category_id:p.category_id,category:p.category_name,name_th:p.name_th,
     name_en:details.name_en,brand:p.brand_name,model:p.model,series:details.series,description:details.short_description,price:p.price,
     specifications:details.specifications.map(spec=>({
@@ -31,6 +31,11 @@ export function buildDemoProductDocument(details:Omit<CatalogProductDetails,"con
     category_aliases:aliases,
     administrator_aliases:administratorAliases,
   };
+}
+
+export function buildDemoProductDocument(details:Omit<CatalogProductDetails,"content_sections">,
+  aliases:readonly string[],administratorAliases:readonly string[]) {
+  const raw=productDocumentRaw(details,aliases,administratorAliases);
   const embedding_text=[raw.name_th,raw.name_en,raw.brand,raw.model,raw.series,raw.category,raw.description,
     ...raw.specifications.flatMap(({name,value,unit})=>{
       const rendered=value===null?"":clean(String(value));

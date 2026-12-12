@@ -4,6 +4,7 @@ export const CONSOLE_DATABASE="search_console";
 export const CONSOLE_API_ROLE="search_console_api";
 export const CONSOLE_MIGRATOR_ROLE="search_console_migrator";
 export const CONSOLE_WORKER_ROLE="search_console_worker";
+export const SEARCH_TELEMETRY_ROLE="search_telemetry_writer";
 
 function connection(raw:string|undefined,password:string|undefined,user:string,applicationName:string):ClientConfig {
   let url:URL;
@@ -37,4 +38,11 @@ export function readConsoleWorkerDatabaseConfig(values:NodeJS.ProcessEnv):PoolCo
   return {...connection(values.CONSOLE_WORKER_DATABASE_URL,values.CONSOLE_WORKER_DATABASE_PASSWORD,
     CONSOLE_WORKER_ROLE,"search-console-worker"),max:2,statement_timeout:5000,query_timeout:7500,
     idle_in_transaction_session_timeout:5000};
+}
+
+export function readSearchTelemetryDatabaseConfig(values:NodeJS.ProcessEnv):PoolConfig|null {
+  if(values.SEARCH_TELEMETRY_DATABASE_URL===undefined && values.SEARCH_TELEMETRY_DATABASE_PASSWORD===undefined)return null;
+  return {...connection(values.SEARCH_TELEMETRY_DATABASE_URL,values.SEARCH_TELEMETRY_DATABASE_PASSWORD,
+    SEARCH_TELEMETRY_ROLE,"search-public-telemetry"),max:1,connectionTimeoutMillis:1000,statement_timeout:1500,
+    query_timeout:2000,idle_in_transaction_session_timeout:2000};
 }

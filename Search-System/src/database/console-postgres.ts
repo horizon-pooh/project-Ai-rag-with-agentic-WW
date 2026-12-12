@@ -1,5 +1,5 @@
 import {Pool,type ClientBase,type PoolClient,type PoolConfig} from "pg";
-import {CONSOLE_API_ROLE,CONSOLE_DATABASE,CONSOLE_MIGRATOR_ROLE,CONSOLE_WORKER_ROLE} from "../config/console-database.config.js";
+import {CONSOLE_API_ROLE,CONSOLE_DATABASE,CONSOLE_MIGRATOR_ROLE,CONSOLE_WORKER_ROLE,SEARCH_TELEMETRY_ROLE} from "../config/console-database.config.js";
 import {databaseErrorCode} from "./postgres.js";
 
 class ConsoleIdentityError extends Error {
@@ -7,7 +7,7 @@ class ConsoleIdentityError extends Error {
   constructor() { super("Console database identity or permissions do not match this operation"); }
 }
 
-type Mode="runtime"|"migrator"|"worker";
+type Mode="runtime"|"migrator"|"worker"|"telemetry";
 type QueryClient=Pick<ClientBase,"query">;
 
 /** Verify the live session, not just the URL. No elevated or shared account is accepted. */
@@ -39,16 +39,17 @@ export async function checkConsoleIdentity(client:QueryClient,mode:Mode) {
     LEFT JOIN pg_namespace l ON l.nspname='console_migrations'
     WHERE d.datname=current_database()
   `);
-   const role=mode==="runtime"?CONSOLE_API_ROLE:mode==="worker"?CONSOLE_WORKER_ROLE:CONSOLE_MIGRATOR_ROLE;
+   const role=mode==="runtime"?CONSOLE_API_ROLE:mode==="worker"?CONSOLE_WORKER_ROLE:
+     mode==="telemetry"?SEARCH_TELEMETRY_ROLE:CONSOLE_MIGRATOR_ROLE;
   if(!identity || identity.database!==CONSOLE_DATABASE || identity.role!==role || identity.session_role!==role ||
      identity.database_owner!==CONSOLE_MIGRATOR_ROLE || !identity.restricted || identity.catalog_role ||
       (mode!=="migrator" && (!identity.runtime_scope || identity.read_only)) ||
-      (mode==="worker" && !identity.worker_scope))throw new ConsoleIdentityError();
+       ((mode==="worker" || mode==="telemetry") && !identity.worker_scope))throw new ConsoleIdentityError();
   return {database:CONSOLE_DATABASE,role,readOnly:identity.read_only};
 }
 
 /** Separate from the catalog pool, and not registered in the Public Search app. */
-export function createConsoleDatabase(config:PoolConfig,onIdleError:(code:string)=>void=()=>{},mode:"runtime"|"worker"="runtime") {
+export function createConsoleDatabase(config:PoolConfig,onIdleError:(code:string)=>void=()=>{},mode:"runtime"|"worker"|"telemetry"="runtime") {
   const pool=new Pool(config);
   pool.on("error",error=>onIdleError(databaseErrorCode(error)));
   let closing:Promise<void>|undefined;

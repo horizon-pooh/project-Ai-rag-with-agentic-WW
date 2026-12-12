@@ -1,66 +1,24 @@
-import {useEffect,useRef,useState,type FormEvent} from "react";
+import {useCallback,useEffect,useRef,useState} from "react";
 import {Link,useNavigate,useSearchParams} from "react-router-dom";
 import {Panel} from "../../shared/components.tsx";
-import {ConsoleAuthError} from "../auth/console-auth-api.ts";
-import {budgets,canWriteReviewedProducts,createConsoleJobsApi,JobActionError,jobScopes,modelIdPattern,reviewedWrite,shaPattern,
-  type ConsoleJob,type EmbeddingSubmission,type JobAction} from "./console-jobs-api.ts";
-import {EmbeddingSettings,JobDetail,JobList,JobScopeLabel} from "./transformation-jobs.tsx";
-import {transformationHref,transformationLocation,transformationSteps} from "./transformation-location.ts";
-import {DocumentTransformPanel,PriceSyncPanel} from "./transformation-review.tsx";
-import {ProductReadiness} from "./product-readiness.tsx";
 import type {Locale,MessageKey,Translate} from "../../shared/i18n.ts";
+import {ConsoleAuthError} from "../auth/console-auth-api.ts";
+import {useSnapshot} from "../monitoring/console-monitoring-hooks.tsx";
+import {availableJobAction,canWriteReviewedProducts,createConsoleJobsApi,JobActionError,reviewedWrite,
+  type BatchKind,type ConsoleJob,type JobAction} from "./console-jobs-api.ts";
+import {createConsoleTransformationApi} from "./console-transformation-api.ts";
+import {ProductBatch} from "./product-batch.tsx";
+import {readProjectEmbeddingCandidates,readProductReadiness,readinessStates} from "./product-readiness-api.ts";
+import {BatchSkeleton,BatchStatusRow,EmbeddingHistory,HistoryRowContent,JobDetail} from "./transformation-jobs.tsx";
+import {transformationHref,transformationLocation} from "./transformation-location.ts";
+import {PriceSyncPanel} from "./transformation-review.tsx";
 
-const api=createConsoleJobsApi();
-const tabs={readiness:"productReadinessTab",jobs:"jobsTab",sync:"syncTab",transform:"transformTab",embeddings:"embeddingsTab"} as const;
-const budgetFields=[
-  {name:"max_documents",label:"jobMaxDocuments",initial:20},
-  {name:"max_tokens",label:"jobMaxTokens",initial:10_000},
-  {name:"max_seconds",label:"jobMaxSeconds",initial:60},
-] as const;
-// getRandomValues also works when the test Console uses HTTP on a VPN IP.
-const newJobKey=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,"0")).join("");
-
-function EmbeddingForm({t,busy,selected,submit}:{t:Translate;busy:boolean;selected:string|null;
-  submit:(input:EmbeddingSubmission)=>void;
-}){
-  const [review,setReview]=useState<EmbeddingSubmission|null>(null);
-  function prepare(event:FormEvent<HTMLFormElement>){
-    event.preventDefault();
-    const form=new FormData(event.currentTarget);
-    setReview({kind:"embedding",scope:form.get("scope")==="categories"?"categories":"products",options:{
-      mode:"dry_run",model_id:String(form.get("model_id")),configuration_hash:String(form.get("configuration_hash")),
-      artifact_sha256:String(form.get("artifact_sha256")),max_documents:Number(form.get("max_documents")),
-      max_tokens:Number(form.get("max_tokens")),max_seconds:Number(form.get("max_seconds")),
-    }});
-  }
-  return <Panel title={t("embeddingsTab")}>
-    <p>{t("jobEmbeddingIntro")}</p>
-    {selected && <Link className="button" to={selected}>{t("jobOpenSelected")}</Link>}
-    <form onSubmit={prepare}>
-      <fieldset className="log-filters job-fields" disabled={busy} hidden={!!review}>
-        <label>{t("jobScope")}<select name="scope">
-          {jobScopes.map(scope=><option key={scope} value={scope}>{t(scope==="products"?"catalogProducts":"catalogCategories")}</option>)}
-        </select></label>
-        <label>{t("catalogModelId")}<input name="model_id" pattern={modelIdPattern.source} maxLength={6} placeholder="EM0001" required/></label>
-        <label>{t("catalogConfigurationHash")}<input name="configuration_hash" pattern={shaPattern.source} maxLength={64} spellCheck={false} required/></label>
-        <label>{t("catalogArtifactHash")}<input name="artifact_sha256" pattern={shaPattern.source} maxLength={64} spellCheck={false} required/></label>
-        {budgetFields.map(({name,label,initial})=><label key={name}>{t(label)}
-          <input name={name} type="number" min={1} max={budgets[name]} step={1} defaultValue={initial} required/>
-        </label>)}
-        <div className="log-actions"><button className="button primary" type="submit">{t("jobReviewDryRun")}</button></div>
-      </fieldset>
-    </form>
-    {review && <section aria-label={t("jobReviewDryRun")}>
-      <h3>{t("jobReviewDryRun")}</h3>
-      <p>{t("jobScope")}: <JobScopeLabel scope={review.scope} t={t}/> · {t("jobDryRun")}</p>
-      <EmbeddingSettings options={review.options} t={t}/>
-      <div className="log-actions">
-        <button autoFocus className="button" type="button" disabled={busy} onClick={()=>setReview(null)}>{t("jobEditInputs")}</button>
-        <button className="button primary" type="button" disabled={busy} onClick={()=>submit(review)}>{t("jobConfirmDryRun")}</button>
-      </div>
-    </section>}
-  </Panel>;
-}
+const jobsApi=createConsoleJobsApi();
+const documentsApi=createConsoleTransformationApi();
+const tabs={readiness:"batchOverview",transform:"batchDocuments",embeddings:"batchEmbeddings"} as const;
+const labels={document_missing:"productDocumentMissing",embedding_missing:"productEmbeddingMissing",
+  stale:"productEmbeddingStale",ready:"productReady"} as const;
+const isActive=(job:ConsoleJob)=>job.state==="queued" || job.state==="running" || job.state==="cancel_requested";
 
 export function Transformation({locale,t,csrf,recheck,authBusy}:{locale:Locale;t:Translate;csrf:string;recheck:()=>void;authBusy:boolean}){
   const [params]=useSearchParams();
@@ -69,100 +27,175 @@ export function Transformation({locale,t,csrf,recheck,authBusy}:{locale:Locale;t
   const [sending,setSending]=useState(false);
   const [error,setError]=useState<MessageKey|null>(null);
   const [refreshVersion,setRefreshVersion]=useState(0);
-  const inFlight=useRef<AbortController|null>(null);
-  const dryRun=useRef<{signature:string;key:string}|null>(null);
-  useEffect(()=>()=>inFlight.current?.abort(),[]);
+  const mutation=useRef(false);
+  const submissions=useRef<Partial<Record<BatchKind,{total:number;size:number;key:string}>>>({});
+  const overview=location.step==="readiness" || location.step==="jobs";
+  const batch=location.step==="transform" || location.step==="embeddings"?location.step:null;
+  const showBatches=overview || batch!==null;
 
-  async function mutate(operation:(signal:AbortSignal)=>Promise<void>,refresh?:()=>void){
-    if(inFlight.current || authBusy)return;
-    const controller=new AbortController();
-    inFlight.current=controller;
+  const readJobs=useCallback((signal:AbortSignal)=>showBatches?jobsApi.batchActivity(signal):Promise.resolve(null),[showBatches]);
+  const {value:jobValue,refresh:refreshJobs}=useSnapshot(readJobs,showBatches?2_000:undefined,recheck);
+  const rounds="data" in jobValue?jobValue.data:null;
+  const documentJob=rounds?.transform;
+  const embeddingJob=rounds?.embeddings;
+  const showDocumentData=overview || batch==="transform";
+  const showEmbeddingData=batch==="embeddings";
+  const readDocuments=useCallback((signal:AbortSignal)=>showDocumentData?
+    documentsApi.documentCandidates(signal,null,1):Promise.resolve(null),[showDocumentData]);
+  const readHistory=useCallback((signal:AbortSignal)=>showDocumentData?documentsApi.documentHistory(signal):Promise.resolve(null),[showDocumentData]);
+  const readEmbeddings=useCallback((signal:AbortSignal)=>showEmbeddingData?readProjectEmbeddingCandidates(signal):Promise.resolve(null),[showEmbeddingData]);
+  const readReadiness=useCallback((signal:AbortSignal)=>overview || showEmbeddingData?
+    readProductReadiness(signal,"document_missing",null,{limit:1}):Promise.resolve(null),[overview,showEmbeddingData]);
+  const {value:documentValue,refresh:refreshDocuments}=useSnapshot(readDocuments,undefined,recheck);
+  const {value:historyValue,refresh:refreshHistory}=useSnapshot(readHistory,undefined,recheck);
+  const {value:embeddingValue,refresh:refreshEmbeddings}=useSnapshot(readEmbeddings,undefined,recheck);
+  const {value:readinessValue,refresh:refreshReadiness}=useSnapshot(readReadiness,undefined,recheck);
+  const documents="data" in documentValue?documentValue.data:null;
+  const history="data" in historyValue?historyValue.data:null;
+  const embeddings="data" in embeddingValue?embeddingValue.data:null;
+  const readiness="data" in readinessValue?readinessValue.data:null;
+  const documentsLoading=documentValue.kind==="loading" || documentValue.kind==="current" && !documents;
+  const historyLoading=historyValue.kind==="loading" || historyValue.kind==="current" && !history;
+  const readinessLoading=readinessValue.kind==="loading" || readinessValue.kind==="current" && !readiness;
+
+  const docRevision=documentJob?.updatedAt;
+  const embedRevision=embeddingJob?.updatedAt;
+  useEffect(()=>{
+    if(docRevision && showDocumentData){refreshDocuments();refreshHistory();}
+  },[docRevision,showDocumentData,refreshDocuments,refreshHistory]);
+  useEffect(()=>{
+    if(embedRevision && overview)refreshReadiness();
+    if((docRevision || embedRevision) && showEmbeddingData)refreshEmbeddings();
+  },[docRevision,embedRevision,overview,showEmbeddingData,refreshEmbeddings,refreshReadiness]);
+
+  async function mutate(action:(signal:AbortSignal)=>Promise<unknown>,refresh?:()=>void){
+    if(mutation.current || authBusy)return;
+    mutation.current=true;
     setSending(true);
     setError(null);
-    try {await operation(controller.signal);}
+    try {await action(AbortSignal.timeout(12_000));}
     catch(error){
-      if(controller.signal.aborted)return;
       if(error instanceof ConsoleAuthError && error.kind==="unauthorized"){recheck();return;}
-      const labels={conflict:"jobConflict",forbidden:"authForbidden",rejected:"jobRejected"} as const;
-      setError(error instanceof JobActionError?labels[error.reason]:"jobUnconfirmedAction");
+      const messages={conflict:"jobConflict",forbidden:"authForbidden",rejected:"jobRejected"} as const;
+      setError(error instanceof JobActionError?messages[error.reason]:"jobUnconfirmedAction");
     } finally {
-      inFlight.current=null;
-      if(!controller.signal.aborted){
-        setSending(false);
-        setRefreshVersion(previous=>previous+1);
-        refresh?.();
+      mutation.current=false;
+      setSending(false);
+      refreshJobs();
+      refresh?.();
+      setRefreshVersion(version=>version+1);
+    }
+  }
+
+  function startBatch(kind:BatchKind,total:number,size:number){
+    void mutate(async signal=>{
+      let request=submissions.current[kind];
+      if(!request || request.total!==total || request.size!==size){
+        const key=Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,"0")).join("");
+        request={total,size,key};
+        submissions.current[kind]=request;
       }
-    }
-  }
-
-  function openJob(job:ConsoleJob){
-    navigate(transformationHref(location,{step:"jobs",jobId:job.id,after:null,before:null}));
-  }
-
-  function submitDryRun(input:EmbeddingSubmission){
-    void mutate(async signal=>{
-      const signature=JSON.stringify(input);
-      if(dryRun.current?.signature!==signature)dryRun.current={signature,key:newJobKey()};
-      const job=await api.submit(input,dryRun.current.key,csrf,signal);
-      dryRun.current=null;
-      if(!signal.aborted)openJob(job);
+      await jobsApi.submitBatch(kind,total,size,request.key,csrf,signal);
+      delete submissions.current[kind];
     });
   }
 
-  function startWrite(preview:ConsoleJob){
-    if(canWriteReviewedProducts(preview)){
-      void mutate(async signal=>{
-        const job=await api.writeReviewedProducts(preview,csrf,signal);
-        if(!signal.aborted)openJob(job);
-      });
-      return;
-    }
+  function startReviewedWrite(preview:ConsoleJob){
     const input=reviewedWrite(preview);
-    if(!input)return;
+    if(!input && !canWriteReviewedProducts(preview))return;
     void mutate(async signal=>{
-      const job=await api.submit(input,`write-${preview.id}`,csrf,signal);
-      if(!signal.aborted)openJob(job);
+      const job=input?await jobsApi.submit(input,`write-${preview.id}`,csrf,signal):await jobsApi.writeReviewedProducts(preview,csrf,signal);
+      navigate(transformationHref(location,{step:"jobs",jobId:job.id,after:null,before:null}));
     });
   }
 
-  function previewEmbeddings(ids:number[]){
-    void mutate(async signal=>{
-      const signature=JSON.stringify(ids);
-      if(dryRun.current?.signature!==signature)dryRun.current={signature,key:newJobKey()};
-      const job=await api.previewProducts(ids,dryRun.current.key,csrf,signal);
-      dryRun.current=null;
-      if(!signal.aborted)openJob(job);
-    });
-  }
-
-  function control(job:ConsoleJob,action:JobAction,refresh:()=>void){
-    void mutate(async signal=>{await api.control(job,action,csrf,signal);},refresh);
+  function control(job:ConsoleJob,action:JobAction,refresh?:()=>void){
+    void mutate(signal=>jobsApi.control(job,action,csrf,signal),refresh);
   }
 
   const busy=sending || authBusy;
   const common={location,t,locale,recheck};
-  const reviewProps={t,locale,csrf,authBusy:busy,recheck};
-  const showJobs=location.step==="jobs" || location.step==="embeddings";
+  const visibleJobs=(overview?[documentJob,embeddingJob]:batch?[rounds?.[batch]]:[]).filter(job=>job?.batch);
+  const loadingForm=batch==="transform"?documentsLoading:
+    embeddingValue.kind==="loading" || embeddingValue.kind==="current" && !embeddings || readinessLoading;
+  const batchError=batch==="transform"?(documentValue.kind==="unknown" || documentValue.kind==="lastKnown"?
+    "batchDocumentCandidatesUnavailable":documents && !documents.background?"batchDocumentWorkerDisabled":null):
+    embeddingValue.kind==="unknown" || embeddingValue.kind==="lastKnown"?"batchEmbeddingCandidatesUnavailable":
+      embeddings && (!embeddings.project || readiness?.kind==="configured" && !readiness.actions.embeddings)?"productWriteDisabled":null;
+  const count=batch==="transform"?documents?.template==="project"?documents.total:null:embeddings?.project?embeddings.total:null;
+  const canSubmit=jobValue.kind==="current" && !!rounds && (batch==="transform"?
+    documentValue.kind==="current" && !!documents?.background:
+    embeddingValue.kind==="current" && embeddings?.project===true && readinessValue.kind==="current" &&
+      readiness?.kind==="configured" && readiness.actions.embeddings);
+  const counts=readiness?.kind==="configured"?readiness.counts:null;
+  const readinessError=readinessValue.kind==="unknown" || readinessValue.kind==="lastKnown"?"productReadinessUnavailable":
+    readiness?.kind==="not_configured"?"productReadinessNoModel":readiness?.kind==="model_unavailable"?"productReadinessModelUnavailable":null;
+
   return <div className="system-logs">
     <nav className="log-actions catalog-tabs" aria-label={t("transformation")}>
-      {transformationSteps.map(step=><Link key={step} className="button"
-        aria-current={location.step===step?"page":undefined} to={transformationHref(location,{step})}>
-        {t(tabs[step])}
-      </Link>)}
+      {(["readiness","transform","embeddings"] as const).map(step=><Link key={step} className="button"
+        aria-current={(step==="readiness"?overview:location.step===step)?"page":undefined}
+        to={transformationHref(location,{step,jobId:null,after:null,before:null})}>{t(tabs[step])}</Link>)}
     </nav>
-    {(showJobs || location.step==="readiness") && error && <p role="alert" className="auth-error">{t(error)}</p>}
-    {(showJobs || location.step==="readiness") && sending && <p role="status">{t("jobSending")}</p>}
-    {location.step==="readiness" && <ProductReadiness t={t} locale={locale} recheck={recheck}
-      csrf={csrf} authBusy={busy} previewEmbeddings={previewEmbeddings}/>}
-    <div hidden={location.step!=="sync"}><PriceSyncPanel {...reviewProps}/></div>
-    <div hidden={location.step!=="transform"}><DocumentTransformPanel {...reviewProps}/></div>
-    {location.step==="embeddings"?<EmbeddingForm t={t} busy={busy} submit={submitDryRun}
-      selected={location.jobId?transformationHref(location,{step:"jobs"}):null}/>:location.step==="jobs" &&
-      <div className="log-panels">
-        <JobList key={location.after??"latest"} {...common} refreshVersion={refreshVersion}/>
-        {location.jobId?<JobDetail key={`${location.jobId}|${location.before??""}`} {...common} id={location.jobId} busy={busy}
-          startWrite={startWrite} control={control}/>:
-          <Panel title={t("jobDetails")}><p>{t("jobSelect")}</p></Panel>}
-      </div>}
+    {error && <p role="alert" className="auth-error">{t(error)}</p>}
+    {location.step==="sync" && <PriceSyncPanel t={t} locale={locale} csrf={csrf} authBusy={busy} recheck={recheck}/>}
+    {(overview || showEmbeddingData) && readinessError && <p role="status">{t(readinessError)}</p>}
+    {overview && <Panel title={t("productReadinessTab")}>
+      <div className="log-actions"><button className="button" type="button" onClick={()=>{
+        refreshReadiness();refreshDocuments();refreshHistory();refreshJobs();setRefreshVersion(version=>version+1);
+      }}>{t("catalogRefresh")}</button></div>
+      <dl className="product-readiness-states">
+        {readinessStates.map(state=><div className="button" key={state}>
+          <dt>{t(labels[state])}</dt>
+          <dd>{readinessLoading?<BatchSkeleton t={t} shape="number"/>:
+            <strong>{counts?.[state].toLocaleString(locale)??"—"}</strong>}</dd>
+        </div>)}
+        {(documentsLoading || documents?.template==="project") && <div className="button">
+          <dt>{t("batchProjectDocumentsRemaining")}</dt>
+          <dd>{documents?<strong>{documents.total.toLocaleString(locale)}</strong>:<BatchSkeleton t={t} shape="number"/>}</dd>
+        </div>}
+      </dl>
+    </Panel>}
+    {batch && (loadingForm?<Panel title={t(tabs[batch])}><BatchSkeleton t={t} shape="form"/></Panel>:<>
+      {batchError && <p role="alert">{t(batchError)}</p>}
+      <ProductBatch key={batch} kind={batch} total={count} enabled={canSubmit}
+        busy={busy || Boolean(rounds?.[batch] && isActive(rounds[batch]))} start={(total,size)=>startBatch(batch,total,size)} t={t} locale={locale}/>
+    </>)}
+    {showBatches && <Panel title={t("batchActivity")}>
+      {(jobValue.kind==="unknown" || jobValue.kind==="lastKnown") && <p role="alert">{t("requestFailed")}</p>}
+      {(jobValue.kind==="loading" || jobValue.kind==="current" && !rounds) && <BatchSkeleton t={t} shape="row"/>}
+      {rounds && !visibleJobs.length && <p>{t("batchNoActivity")}</p>}
+      {visibleJobs.map(job=>{
+        if(!job?.batch)return null;
+        const progress=job.batch;
+        const written=progress.kind==="transform"?Math.max(progress.written,history?.find(row=>row.id===job.id)?.changed??0):progress.written;
+        const action=availableJobAction(job.state);
+        const scanned=written+progress.skipped;
+        return <BatchStatusRow key={job.id} title={t(tabs[progress.kind])} state={job.state} done={written} total={progress.total}
+          busy={busy || jobValue.kind!=="current"} locale={locale} t={t} stop={action==="cancel"?()=>control(job,action):undefined}>
+          {progress.skipped>0 && <span>{t("batchNotWritten")}: {progress.skipped.toLocaleString(locale)}</span>}
+          {progress.exhausted && scanned<progress.total && <span>{t("jobSourceExhausted")}</span>}
+          {action && action!=="cancel" && !progress.exhausted && scanned<progress.total &&
+            <button className="button" type="button" disabled={busy || jobValue.kind!=="current"} onClick={()=>control(job,action)}>
+              {t(action==="resume"?"jobResume":"jobRetry")}
+            </button>}
+        </BatchStatusRow>;
+      })}
+    </Panel>}
+    {overview && <>
+      {(documentsLoading || documents?.template==="project") && <Panel title={t("batchDocumentHistory")}>
+        {(historyValue.kind==="unknown" || historyValue.kind==="lastKnown") && <p role="alert">{t("batchDocumentHistoryUnavailable")}</p>}
+        {historyLoading && <BatchSkeleton t={t} shape="history"/>}
+        {history?.length===0 && <p>{t("batchDocumentHistoryEmpty")}</p>}
+        {!!history?.length && <ul className="log-list">{history.map(item=><li key={item.id} className="log-row catalog-row">
+          <HistoryRowContent title={t("batchDocuments")} scope="products" time={item.updatedAt}
+            countLabel={t("batchDocumentsWritten")} count={item.changed}
+            status={<span className="badge badge-ready">{t("batchDocumentWriteRecorded")}</span>} t={t} locale={locale}/>
+        </li>)}</ul>}
+      </Panel>}
+      <EmbeddingHistory key={location.after??"latest"} {...common} refreshVersion={refreshVersion}/>
+      {location.jobId && <JobDetail key={`${location.jobId}|${location.before??""}`} {...common} id={location.jobId}
+        busy={busy} startWrite={startReviewedWrite} control={control}/>}
+    </>}
   </div>;
 }

@@ -5,7 +5,9 @@ import {readToolApiConfig} from "../config/tool-api.config.js";
 import {readProductHybridConfig} from "../config/product-hybrid.config.js";
 import {readCategorySemanticConfig} from "../config/category-semantic.config.js";
 import {readQueryCacheConfig} from "../config/query-cache.config.js";
+import {readSearchTelemetryDatabaseConfig} from "../config/console-database.config.js";
 export const SERVER_KEYS=["NODE_ENV","HOST","PORT","DATA_SOURCE","SEARCH_DATABASE_URL","SEARCH_DATABASE_PASSWORD","SEARCH_DATABASE_POOL_MAX","SEARCH_API_ENABLED","SEARCH_API_TOKEN",
+ "SEARCH_TELEMETRY_DATABASE_URL","SEARCH_TELEMETRY_DATABASE_PASSWORD",
  "SEARCH_PRODUCT_HYBRID_ENABLED","SEARCH_PRODUCT_HYBRID_MODEL_ID","SEARCH_CATEGORY_SEMANTIC_ENABLED","SEARCH_CATEGORY_SEMANTIC_MODEL_ID","SEARCH_CATEGORY_SEMANTIC_AUTO_SELECT","SEARCH_CATEGORY_SEMANTIC_MIN_SCORE","SEARCH_CATEGORY_SEMANTIC_MIN_GAP","SEARCH_CATEGORY_SEMANTIC_CALIBRATION_ID",
  "SEARCH_QUERY_CACHE_ENABLED","SEARCH_QUERY_CACHE_MAX_ENTRIES","SEARCH_QUERY_CACHE_MAX_BYTES","SEARCH_QUERY_CACHE_TTL_MS","SEARCH_QUERY_CACHE_MAX_IN_FLIGHT",
  "EMBEDDING_PROVIDER","EMBEDDING_BASE_URL","EMBEDDING_MODEL","EMBEDDING_ARTIFACT","EMBEDDING_RUNTIME_VERSION","EMBEDDING_DIMENSIONS","EMBEDDING_CONTEXT_TOKENS","EMBEDDING_DISTANCE_METRIC","EMBEDDING_POOLING","EMBEDDING_NORMALIZATION","EMBEDDING_CONFIG_VERSION","EMBEDDING_QUERY_PREFIX_JSON","EMBEDDING_DOCUMENT_PREFIX_JSON","EMBEDDING_ARTIFACT_SHA256","EMBEDDING_MAX_ATTEMPTS","EMBEDDING_ATTEMPT_TIMEOUT_MS","EMBEDDING_TOTAL_TIMEOUT_MS","LLAMA_EMBEDDING_API_KEY"] as const;
@@ -20,6 +22,7 @@ export function validateServerEnvironment(raw:unknown):Record<string,string> {
  if(e.NODE_ENV!=="production"||!isPrivateHost(e.HOST??"")||!/^\d+$/.test(e.PORT??"")||Number(e.PORT)<1024||Number(e.PORT)>65535||e.DATA_SOURCE!=="postgres")throw new Error("Invalid server binding");
  const db=readDatabaseConfig(e),api=readToolApiConfig(e),hybrid=readProductHybridConfig(e),category=readCategorySemanticConfig(e);readQueryCacheConfig(e);
  if(!db||db.host!=="127.0.0.1"||db.port!==5432||!api||!hybrid||!category||hybrid.baseUrl!=="http://127.0.0.1:8081/v1"||category.baseUrl!==hybrid.baseUrl||hybrid.configurationHash!==category.configurationHash||hybrid.modelId!==category.modelId||hybrid.artifactSha256!==category.artifactSha256)throw new Error("Invalid server endpoints");
+ readSearchTelemetryDatabaseConfig(e);
  return {...e};
 }
 export function createServerEnvironment(source:NodeJS.ProcessEnv,host="100.116.20.59") {

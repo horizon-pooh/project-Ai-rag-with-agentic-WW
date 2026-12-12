@@ -1,6 +1,14 @@
+import {isIP} from "node:net";
+
 export interface ConsoleAuthConfig {
   origin:string;
   secureCookies:boolean;
+}
+
+export function isTailscaleIPv4(host:string):boolean {
+  if(isIP(host)!==4)return false;
+  const [first,second]=host.split(".").map(Number);
+  return first===100 && second!>=64 && second!<=127;
 }
 
 export function readConsoleAuthConfig(env:NodeJS.ProcessEnv):ConsoleAuthConfig {
@@ -10,9 +18,10 @@ export function readConsoleAuthConfig(env:NodeJS.ProcessEnv):ConsoleAuthConfig {
   catch {throw new Error("CONSOLE_ORIGIN must be a single browser origin");}
   if(url.origin!==raw)throw new Error("CONSOLE_ORIGIN must be a single browser origin");
   const secureCookies=url.protocol==="https:";
-  if(!secureCookies && !(url.protocol==="http:" && env.NODE_ENV!=="production" &&
-    ["localhost","127.0.0.1","[::1]"].includes(url.hostname) &&
-    ["localhost","127.0.0.1","::1"].includes(env.HOST??"127.0.0.1")))
-    throw new Error("Console requires HTTPS except on development loopback");
+  const loopback=["localhost","127.0.0.1","[::1]"].includes(url.hostname) &&
+    ["localhost","127.0.0.1","::1"].includes(env.HOST??"127.0.0.1");
+  const tailscale=env.CONSOLE_TAILSCALE_HTTP_ENABLED==="true" && isTailscaleIPv4(url.hostname) && env.HOST===url.hostname;
+  if(!secureCookies && !(url.protocol==="http:" && env.NODE_ENV!=="production" && (loopback || tailscale)))
+    throw new Error("Console requires HTTPS except on development loopback or an explicitly enabled Tailscale IPv4 binding");
   return {origin:url.origin,secureCookies};
 }

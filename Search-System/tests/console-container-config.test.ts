@@ -29,13 +29,26 @@ test("each Console container accepts only its own credentials and local endpoint
       if(other!==role)assert.throws(()=>validateConsoleContainerEnvironment({...config,...secret},role),/Invalid Console container configuration/);
     }
   }
-  assert.throws(()=>validateConsoleContainerEnvironment({...api,CONSOLE_ORIGIN:"https://demo.test"},"api"),/local Console origin/);
   assert.equal(validateConsoleContainerEnvironment({...api,CONSOLE_ORIGIN:"https://localhost:3443"},"api").CONSOLE_ORIGIN,
     "https://localhost:3443");
   assert.throws(()=>validateConsoleContainerEnvironment({...api,HOST:"0.0.0.0"},"api"),/Invalid Console container configuration/);
   assert.throws(()=>validateConsoleContainerEnvironment({...worker,
     CONSOLE_WORKER_DATABASE_URL:migration.CONSOLE_MIGRATION_DATABASE_URL},"worker"),/Invalid Console database/);
   assert.throws(()=>validateConsoleContainerEnvironment({...worker,CONSOLE_EMBEDDING_ENABLED:"true"},"worker"));
+});
+
+test("explicit Tailscale HTTP uses only the exact VPN IPv4 binding and matching origin",()=>{
+  const origin="http://100.116.20.59:3190",environment:NodeJS.ProcessEnv={};
+  assert.throws(()=>validateConsoleContainerEnvironment({...api,CONSOLE_ORIGIN:origin},"api"));
+  const vpn={...api,CONSOLE_ORIGIN:origin,CONSOLE_TAILSCALE_HTTP_ENABLED:"true"};
+  applyConsoleContainerApiEnvironment(validateConsoleContainerEnvironment(vpn,"api"),environment);
+  assert.equal(environment.CONSOLE_ORIGIN,origin);
+  assert.equal(environment.HOST,"100.116.20.59");
+  assert.equal(environment.PORT,"3190");
+  for(const CONSOLE_ORIGIN of [
+    "http://0.0.0.0:3190","http://192.168.1.2:3190","http://100.128.0.1:3190",
+    "http://100.116.20.59:3100","http://100.116.20.59:3190/console/","https://bplutonix.example.ts.net",
+  ])assert.throws(()=>validateConsoleContainerEnvironment({...vpn,CONSOLE_ORIGIN},"api"));
 });
 
 test("mounted Console API config erases inherited settings and fixes the local binding",()=>{

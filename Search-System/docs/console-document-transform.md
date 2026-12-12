@@ -13,7 +13,11 @@ Transform อ่านสินค้าจำลองที่เผยแพ�
 
 แต่ละรายการใน Preview แสดง `raw` (ข้อมูลจากแค็ตตาล็อก), `before` (เอกสารเดิมหรือ `null`), `output` (เอกสารที่สร้างจาก template), `changed_fields` และสถานะ `new`, `changed` หรือ `unchanged` ข้อความหรือข้อมูลต้นทางที่เกินขนาด 16 KB ต่อส่วนจะถูกปฏิเสธก่อน Apply
 
-แท็บ **ความพร้อมของสินค้า → ยังไม่มีเอกสารค้นหา** ส่ง `only_missing: true` เมื่อเลือกสินค้าในตาราง ถ้ารายการใดมีเอกสารที่ใช้ได้แล้ว จะคืน `409 preview_conflict` ให้ตรวจสถานะใหม่ก่อน สำหรับหน้าสาธิตเท่านั้นและใช้บัญชีเขียนเดิมของ Transform
+หน้า **สร้าง Search Document** ดึงรายการที่เข้าเกณฑ์จาก `GET /admin/api/v1/transform/documents/candidates` ในโหมดเดโมจะเรียก Preview/Apply ทีละชุดด้วย `only_missing: true` และ API คืน `409 preview_conflict` หากมีเอกสารที่ใช้ได้แล้ว
+
+โหมด `product-v5-project-models` ส่งงานผ่าน `POST /admin/api/v1/jobs/document-batch` โดยระบุ `total`, `size` (สูงสุด 10 ต่อชุด) และ `Idempotency-Key` เปิด `CONSOLE_DOCUMENT_BATCH_ENABLED=true` ทั้ง API และ worker หลังลง Console migration `0010` บนฐาน `search_console` แล้ว Worker ใช้บัญชีเดิม `search_document_transform` ผ่าน `CONSOLE_DOCUMENT_TRANSFORM_DATABASE_URL` และ `CONSOLE_DOCUMENT_TRANSFORM_DATABASE_PASSWORD` ที่ mount ให้เฉพาะ role ของ worker ข้อกำหนด role และตารางประวัติอยู่ใน [สคริปต์ setup v5](product-v5-document-writer-setup.sql)
+
+Job เอกสารยังทำต่อได้เมื่อหน้าเว็บปิดหรือรีเฟรช การกด **หยุดงาน** หยุดก่อนเริ่มชุดถัดไปและเก็บชุดที่เขียนสำเร็จแล้ว หาก worker ถูกหยุดกลางทาง คิวจะเก็บ checkpoint และตรวจใบรับงานในฐานสินค้าเมื่อทำต่อ เพื่อไม่เขียนซ้ำหลัง commit
 
 Preview มีอายุ 10 นาทีต่อ session และโปรเซส Backend เดิม ถ้าข้อมูลที่มีผลต่อเอกสารหรือเอกสารเดิมเปลี่ยนหลัง Preview จะได้ `409 preview_conflict` และต้องตรวจใหม่ Apply ทำทั้งชุดใน transaction เดียว ถ้ายืนยันซ้ำและเอกสารทั้งหมดตรงกับผลที่อนุมัติแล้ว จะได้ `changed: 0`
 
