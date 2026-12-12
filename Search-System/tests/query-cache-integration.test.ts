@@ -8,28 +8,35 @@ import {vector} from "@electric-sql/pglite-pgvector";
 import {pg_trgm} from "@electric-sql/pglite/contrib/pg_trgm";
 import {pgcrypto} from "@electric-sql/pglite/contrib/pgcrypto";
 import {Client,type ClientBase,type PoolClient,type Pool} from "pg";
-import {applyMigrations} from "../src/database/migrations.js";
-import type {DatabaseIdentity} from "../src/database/postgres.js";
-import {registerEmbeddingModel} from "../src/repositories/embedding-backfill.repository.js";
-import {createQueryEmbeddingCache,type QueryEmbeddingCache} from "../src/embeddings/query-embedding-cache.js";
-import {DEFAULT_QUERY_CACHE_CONFIG,type QueryCacheConfig} from "../src/config/query-cache.config.js";
-import {embeddingConfigurationHash,DEFAULT_EMBEDDING_BOUNDS} from "../src/config/embedding.config.js";
-import type {ProductHybridConfig} from "../src/config/product-hybrid.config.js";
-import {EmbeddingError,type EmbeddingProfile,type EmbeddingResult} from "../src/embeddings/embedding.types.js";
-import {createProductHybridEngine} from "../src/services/product-hybrid.service.js";
-import {createCategorySemanticEngine,type QueryEmbeddingProvider} from "../src/services/category-semantic.service.js";
-import {createPostgresCatalogRepository} from "../src/repositories/postgres-catalog.repository.js";
-import {mapCatalogSearchResponse} from "../src/validation/catalog-response.mapper.js";
-import {parseToolSearchRequest} from "../src/validation/tool-search.validation.js";
-import {resolveCategoryFilters} from "../src/services/category-selector.service.js";
-import type {CatalogPool} from "../src/types/catalog-read.types.js";
-import {buildApp} from "../src/app.js";
+import {applyMigrations} from "../shared/src/database/migrations.js";
+import type {DatabaseIdentity} from "../shared/src/database/postgres.js";
+import {registerEmbeddingModel} from "../shared/src/repositories/embedding-backfill.repository.js";
+import {createQueryEmbeddingCache,type QueryEmbeddingCache} from "../shared/src/embeddings/query-embedding-cache.js";
+import {DEFAULT_QUERY_CACHE_CONFIG,type QueryCacheConfig} from "../shared/src/config/query-cache.config.js";
+import {embeddingConfigurationHash,DEFAULT_EMBEDDING_BOUNDS} from "../shared/src/config/embedding.config.js";
+import type {ProductHybridConfig} from "../shared/src/config/product-hybrid.config.js";
+import {EmbeddingError,type EmbeddingProfile,type EmbeddingResult} from "../shared/src/embeddings/embedding.types.js";
+import {createProductHybridEngine} from "../shared/src/services/product-hybrid.service.js";
+import {createCategorySemanticEngine,type QueryEmbeddingProvider} from "../shared/src/services/category-semantic.service.js";
+import {createPostgresCatalogRepository} from "../shared/src/repositories/postgres-catalog.repository.js";
+import {mapCatalogSearchResponse} from "../shared/src/validation/catalog-response.mapper.js";
+import {parseToolSearchRequest} from "../shared/src/validation/tool-search.validation.js";
+import {resolveCategoryFilters} from "../shared/src/services/category-selector.service.js";
+import type {CatalogPool} from "../shared/src/types/catalog-read.types.js";
+import {buildApp} from "../shared/src/app.js";
+import {createSearchDeadline} from "../shared/src/runtime/search-deadline.js";
+import {setImmediate as tick,setTimeout as delay} from "node:timers/promises";
 const profile:EmbeddingProfile={provider:"llama_cpp",model:"fixture-local",dimensions:3,distanceMetric:"cosine",version:"fixture-v1",pooling:"last",normalization:"server_l2",contextTokens:2048,runtimeVersion:"fixture-build",artifact:"fixture.gguf",query:{prefix:""},document:{prefix:""}};
 const hash=embeddingConfigurationHash(profile),sha="b".repeat(64);
 const config=():ProductHybridConfig=>({profile:structuredClone(profile),bounds:{...DEFAULT_EMBEDDING_BOUNDS},baseUrl:"http://127.0.0.1:18081/v1",apiKey:undefined,modelId:"EM0001",artifactSha256:sha,configurationHash:hash});
 const result=():EmbeddingResult=>({provider:"llama_cpp",model:profile.model,dimensions:3,configurationHash:hash,purpose:"query",vectors:[[1,0,0]],usage:{promptTokens:4,totalTokens:4},attempts:1,tokenCounts:[4]});
 const request=(patch:Record<string,unknown>={})=>{const r=parseToolSearchRequest({version:"1",query:"ทีวี",semantic_query:"ดูหนังในบ้าน",filters:{category_ids:["TV0108"],brand_queries:["LG"],feature_ids_all:["FT0074"],price:{max:25000},specs:[{attribute_id:"AT0048",op:"eq",value:55,unit:"นิ้ว"}]},limit:100,...patch});if(!r.valid)throw new Error("Invalid test request");return r.value;};
 function source(){const p:QueryEmbeddingProvider & {calls:number;fail:boolean}={calls:0,fail:false,async embed(){p.calls++;if(p.fail)throw new EmbeddingError("network_error");return result();}};return p;}
+function deferred<T>() {
+ let resolve!:(value:T)=>void;
+ const promise=new Promise<T>(done=>{resolve=done;});
+ return {promise,resolve};
+}
 const native=process.env.QUERY_CACHE_TEST_MODE==="native";
 async function fixture():Promise<PGlite>{
  if(!native)return new PGlite({extensions:{vector,pg_trgm,pgcrypto}});
@@ -120,7 +127,7 @@ test("cache ไม่ข้ามการตรวจฐานและไม�
     try{const after=await reader(()=>catalog.search(r));assert.deepEqual(after.category_resolution.category_ids,["TV0109"]);assert.deepEqual(after.products.map(p=>p.article_id),[100011]);assert.equal(s.p.calls,1);}finally{await db.query("UPDATE categories SET aliases=array_remove(aliases,$1) WHERE id='TV0109'",[phrase]);}
    }finally{await s.cache.close();}
   });
-  await t.test("HTTP ตรวจ token ก่อน cache และไม่เปิด stats ผ่าน health",async()=>{
+   await t.test("HTTP ตรวจ token ก่อน cache และไม่เปิด stats ผ่าน health",async()=>{
    const s=scene(),token="x".repeat(43),app=buildApp({database:null,api:{token},catalog:s.catalog,queryCache:s.cache,logger:false});
    try{await reader(async()=>{const first=await app.inject({method:"POST",url:"/api/search",headers:{authorization:"Bearer "+token},payload:request()});assert.equal(first.statusCode,200);
     const denied=await app.inject({method:"POST",url:"/api/search",payload:request()});assert.equal(denied.statusCode,401);assert.equal(s.cache.stats().hits,0);
@@ -128,6 +135,66 @@ test("cache ไม่ข้ามการตรวจฐานและไม�
     const health=await app.inject({url:"/health"});assert.deepEqual(health.json(),{status:"ok",service:"search-system"});});
    }finally{await app.close();}assert.equal(s.cache.stats().entries,0);
   });
+   await t.test("ยกเลิกคำค้นหนึ่งไม่ยกเลิก embedding ที่อีกคำค้นกำลังรอ",async()=>{
+    const s=scene(),first=createSearchDeadline(5_000),second=createSearchDeadline(5_000);
+    const {promise:entered,resolve:enter}=deferred<AbortSignal>();
+    const {promise:pending,resolve:complete}=deferred<EmbeddingResult>();
+    s.p.embed=async ({signal})=>{
+     s.p.calls++;
+     assert.equal(connections,0);
+     enter(signal!);
+     return pending;
+    };
+    try{
+     await reader(async()=>{
+      const a=s.catalog.search(request(),first.execution);
+      const upstream=await Promise.race([entered,a.then(()=>assert.fail("Search did not wait for the provider"))]);
+      const b=s.catalog.search(request(),second.execution);
+      // Attach a handler even if a later assertion fails before we await b.
+      void b.catch(()=>{});
+      try{
+       const end=performance.now()+1_000;
+       while(s.cache.stats().shared===0 && performance.now()<end)await delay(5);
+       assert.equal(s.cache.stats().shared,1);
+       first.disconnect();
+       await assert.rejects(a,{code:"SEARCH_CLIENT_DISCONNECTED"});
+       assert.equal(upstream.aborted,false);
+       complete(result());
+       assert.equal((await b).search?.semantic_available,true);
+       assert.equal(s.p.calls,1);
+       assert.equal(connections,0);
+      }finally{
+       first.disconnect();second.disconnect();complete(result());
+       await Promise.allSettled([a,b]);
+      }
+     });
+    }finally{first.close();second.close();await s.cache.close();}
+   });
+   await t.test("เวลาเต็มระหว่างโมเดลไม่ถูกแปลงเป็น keyword fallback",async()=>{
+    const signals:AbortSignal[]=[];
+    const cache=createQueryEmbeddingCache(),provider:QueryEmbeddingProvider={
+     async embed({signal}){
+      signals.push(signal!);
+      await delay(5_000,undefined,{signal});
+      return result();
+     },
+    };
+    const category=createCategorySemanticEngine({...config(),policy:{autoSelect:false,minScore:null,minGap:null,calibrationId:null}},provider,{queryCache:cache});
+    const product=createProductHybridEngine(config(),provider,{queryCache:cache});
+    const lexical=await reader(()=>resolveCategoryFilters(dbc,{category_query:"ชื่อที่ไม่มีในรายการสินค้า"}));
+    assert.equal(category.hasWork(lexical),true);
+    const a=createSearchDeadline(40),b=createSearchDeadline(40);
+    try{
+     await Promise.all([
+      assert.rejects(category.prepare(lexical,{status:"ready",total:1,fresh:1},a.execution),{code:"SEARCH_DEADLINE_EXCEEDED"}),
+      assert.rejects(product.prepare(["TV0108"],request(),{status:"ready",total:1,fresh:1},b.execution),{code:"SEARCH_DEADLINE_EXCEEDED"}),
+     ]);
+     assert.equal(signals.length,2);
+     assert.ok(signals.every(signal=>signal.aborted));
+     await tick();
+     assert.equal(cache.stats().in_flight,0);
+    }finally{a.close();b.close();await cache.close();}
+   });
   await t.test("default app factories ใช้ cache ตัวเดียวและปิดตาม app",async()=>{
    const cache=createQueryEmbeddingCache(),p=source();let wraps=0,closed=0;
    const observed:QueryEmbeddingCache={wrap(_raw,i){wraps++;return cache.wrap(p,i);},stats:cache.stats,async close(){closed++;await cache.close();}};

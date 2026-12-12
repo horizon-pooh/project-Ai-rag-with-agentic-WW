@@ -8,7 +8,7 @@ import {vector} from "@electric-sql/pglite-pgvector";
 import {pg_trgm} from "@electric-sql/pglite/contrib/pg_trgm";
 import {pgcrypto} from "@electric-sql/pglite/contrib/pgcrypto";
 import {Client,type ClientBase,type PoolClient} from "pg";
-import {applyMigrations} from "../src/database/migrations.js";
+import {applyMigrations} from "../shared/src/database/migrations.js";
 const native=process.env.SEARCH_PLAN_TEST_MODE==="native";
 async function fixture():Promise<PGlite>{
  if(!native)return new PGlite({extensions:{vector,pg_trgm,pgcrypto}});
@@ -19,7 +19,7 @@ async function fixture():Promise<PGlite>{
  return {async query(sql:string,params?:unknown[]){const r=await c.query(sql,params);return {rows:r.rows};},async exec(sql:string){const r=await c.query(sql);return (Array.isArray(r)?r:[r]).map(x=>({rows:x.rows,affectedRows:x.rowCount??0}));},async close(){await c.end();}} as unknown as PGlite;
 }
 
-import {inspectSearchPlans} from "../src/performance/search-plan-audit.js";
+import {inspectSearchPlans} from "../search-api/src/performance/search-plan-audit.js";
 test("plan audit ใช้บัญชีอ่านและไม่แก้สินค้า",async t=>{
  const db=await fixture(),dir=await mkdtemp(join(tmpdir(),"search-plan-"));
  const client={async query(q:string,params?:unknown[]){const r=params?.length?await db.query(q,params):(await db.exec(q)).at(-1);return {rows:r?.rows??[]};}} as unknown as ClientBase;

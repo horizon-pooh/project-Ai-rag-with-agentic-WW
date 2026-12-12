@@ -1,0 +1,10 @@
+{
+	admin off
+	auto_https disable_redirects
+}
+
+https://localhost:3443 {
+	bind 127.0.0.1
+	tls {$CONSOLE_TLS_CERT} {$CONSOLE_TLS_KEY}
+	reverse_proxy 127.0.0.1:3190
+}

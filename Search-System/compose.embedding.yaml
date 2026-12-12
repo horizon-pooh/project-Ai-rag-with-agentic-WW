@@ -1,0 +1,53 @@
+name: embedding-model
+
+services:
+  embedding:
+    image: ${SEARCH_EMBEDDING_IMAGE:?Set the existing local Embedding image tag}
+    pull_policy: never
+    build:
+      context: ./deploy/embedding
+      target: runtime
+    network_mode: host
+    runtime: nvidia
+    restart: unless-stopped
+    user: "${SEARCH_API_UID:?Set config owner UID}:${SEARCH_API_GID:?Set config owner GID}"
+    environment:
+      NVIDIA_VISIBLE_DEVICES: ${LLAMA_GPU_UUID:?Set the NVIDIA GPU UUID}
+      NVIDIA_DRIVER_CAPABILITIES: graphics,utility
+    devices:
+      - "${LLAMA_RENDER_DEVICE:?Set NVIDIA render node}:${LLAMA_RENDER_DEVICE}"
+      - "${LLAMA_CARD_DEVICE:?Set NVIDIA card node}:${LLAMA_CARD_DEVICE}"
+    group_add:
+      - "${LLAMA_RENDER_GID:?Set host render GID}"
+      - "${LLAMA_VIDEO_GID:?Set host video GID}"
+    volumes:
+      - type: bind
+        source: ${SEARCH_EMBEDDING_CONFIG:-${SEARCH_API_CONFIG:?Set the absolute path to the existing Embedding JSON}}
+        target: /run/search-config/api.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${LLAMA_MODEL_FILE:?Set the absolute path to the existing GGUF}
+        target: /models/Qwen3-Embedding-0.6B-Q8_0.gguf
+        read_only: true
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs:
+      - /run/embedding:rw,noexec,nosuid,size=1m,mode=1777
+      - /tmp:rw,noexec,nosuid,size=64m,mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 30s
+    healthcheck:
+      test: [CMD, python3, /app/health.py]
+      interval: 10s
+      timeout: 5s
+      start_period: 180s
+      retries: 6
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

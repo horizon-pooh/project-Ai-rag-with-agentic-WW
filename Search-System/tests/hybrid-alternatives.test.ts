@@ -8,19 +8,23 @@ import {vector} from "@electric-sql/pglite-pgvector";
 import {pg_trgm} from "@electric-sql/pglite/contrib/pg_trgm";
 import {pgcrypto} from "@electric-sql/pglite/contrib/pgcrypto";
 import {Client,type ClientBase,type PoolClient} from "pg";
-import {applyMigrations} from "../src/database/migrations.js";
-import {registerEmbeddingModel} from "../src/repositories/embedding-backfill.repository.js";
-import {embeddingConfigurationHash,DEFAULT_EMBEDDING_BOUNDS} from "../src/config/embedding.config.js";
-import type {ProductHybridConfig} from "../src/config/product-hybrid.config.js";
-import {createProductHybridEngine} from "../src/services/product-hybrid.service.js";
-import type {QueryEmbeddingProvider} from "../src/services/category-semantic.service.js";
-import {EmbeddingError,type EmbeddingProfile} from "../src/embeddings/embedding.types.js";
-import {parseToolSearchRequest,validateToolSearchResponse} from "../src/validation/tool-search.validation.js";
-import {createPostgresCatalogRepository} from "../src/repositories/postgres-catalog.repository.js";
-import {mapCatalogSearchResponse} from "../src/validation/catalog-response.mapper.js";
-import type {CatalogPool} from "../src/types/catalog-read.types.js";
-import type {KeywordSearchEnvelope} from "../src/types/keyword-search.types.js";
-import {buildApp} from "../src/app.js";
+import {applyMigrations} from "../shared/src/database/migrations.js";
+import {registerEmbeddingModel} from "../shared/src/repositories/embedding-backfill.repository.js";
+import {embeddingConfigurationHash,DEFAULT_EMBEDDING_BOUNDS} from "../shared/src/config/embedding.config.js";
+import type {ProductHybridConfig} from "../shared/src/config/product-hybrid.config.js";
+import {createProductHybridEngine} from "../shared/src/services/product-hybrid.service.js";
+import type {QueryEmbeddingProvider} from "../shared/src/services/category-semantic.service.js";
+import {EmbeddingError,type EmbeddingProfile} from "../shared/src/embeddings/embedding.types.js";
+import {parseToolSearchRequest,validateToolSearchResponse} from "../shared/src/validation/tool-search.validation.js";
+import {createPostgresCatalogRepository} from "../shared/src/repositories/postgres-catalog.repository.js";
+import type {SearchTelemetryEvent} from "../shared/src/runtime/search-telemetry.js";
+import {setImmediate as tick} from "node:timers/promises";
+import {mapCatalogSearchResponse} from "../shared/src/validation/catalog-response.mapper.js";
+import type {CatalogPool} from "../shared/src/types/catalog-read.types.js";
+import type {KeywordSearchEnvelope} from "../shared/src/types/keyword-search.types.js";
+import {buildApp} from "../shared/src/app.js";
+import {createConsoleCatalogReader} from "../console-api/src/repositories/console-catalog.repository.js";
+import {sessionHash} from "../console-api/src/services/console-credentials.js";
 const profile:EmbeddingProfile={provider:"llama_cpp",model:"fixture-local",dimensions:3,distanceMetric:"cosine",version:"fixture-v1",pooling:"last",normalization:"server_l2",contextTokens:2048,runtimeVersion:"fixture-build",artifact:"fixture.gguf",query:{prefix:""},document:{prefix:""}};
 const hash=embeddingConfigurationHash(profile),sha="b".repeat(64);
 const config=():ProductHybridConfig=>({profile:structuredClone(profile),bounds:{...DEFAULT_EMBEDDING_BOUNDS},baseUrl:"http://127.0.0.1:18081/v1",apiKey:undefined,modelId:"EM0001",artifactSha256:sha,configurationHash:hash});
@@ -150,13 +154,39 @@ test("hybrid alternatives คงข้อเท็จจริงและรว
    const p=provider();p.embed=async()=>{throw new EmbeddingError("network_error");};const r=request({query:"คำที่ไม่มีในข้อมูล"}),s=await createPostgresCatalogRepository(pool,{productHybrid:createProductHybridEngine(config(),p)}).search(r),out=mapCatalogSearchResponse(s,"fallback-fixture");
    assert.equal(out.status,"ok");if(out.status==="ok"){assert.equal(out.semantic_available,false);assert.ok(out.warnings.some(w=>w.code==="product_hybrid_network_error"));assert.ok(out.results.every(x=>x.match_type==="alternative"));}
   }));
-  await t.test("HTTP คืน alternative-only แบบ v1 และตรวจ auth/ชนิดค่าก่อนโมเดล",async()=>reader(async()=>{
-   const p=provider(),old=p.embed;p.embed=async input=>{assert.equal(connections,0);assert.equal(inTransaction,false);return old(input);};
-   const catalog=createPostgresCatalogRepository(pool,{productHybrid:createProductHybridEngine(config(),p)}),token="x".repeat(43),app=buildApp({database:null,api:{token},catalog,logger:false});const r=request({query:"คำที่ไม่มีในข้อมูล",limit:5});
+   await t.test("HTTP คืน alternative-only แบบ v1 และตรวจ auth/ชนิดค่าก่อนโมเดล",async()=>reader(async()=>{
+    const p=provider(),old=p.embed;p.embed=async input=>{assert.equal(connections,0);assert.equal(inTransaction,false);return old(input);};
+    const events:SearchTelemetryEvent[]=[];
+    const catalog=createPostgresCatalogRepository(pool,{productHybrid:createProductHybridEngine(config(),p)}),token="x".repeat(43);
+    const app=buildApp({database:null,api:{token},catalog,logger:false,async telemetryWriter(batch){events.push(...batch);}});
+    const r=request({query:"คำที่ไม่มีในข้อมูล",limit:5});
    try{
     assert.equal((await app.inject({method:"POST",url:"/api/search",payload:r})).statusCode,401);assert.equal(p.calls,0);
     assert.equal((await app.inject({method:"POST",url:"/api/search",headers:{authorization:"Bearer "+token},payload:{...r,filters:{category_ids:["TV0108"],price:{max:"1"}}}})).statusCode,400);assert.equal(p.calls,0);
-    const result=await app.inject({method:"POST",url:"/api/search",headers:{authorization:"Bearer "+token},payload:r}),body=result.json();assert.equal(result.statusCode,200);assert.equal(body.version,"1");assert.equal(body.meta.total_matches,0);assert.equal(body.meta.returned_count,5);assert.equal(body.semantic_available,true);assert.equal(validateToolSearchResponse(body).valid,true);assert.ok(body.results.every((x:{match_type:string;unmet_filters:unknown[]})=>x.match_type==="alternative" && x.unmet_filters.length>0));assert.ok(!JSON.stringify(body).includes('"rrf_score"') && !JSON.stringify(body).includes('"embedding"'));
+     const result=await app.inject({method:"POST",url:"/api/search",headers:{authorization:"Bearer "+token},payload:r}),body=result.json();assert.equal(result.statusCode,200);assert.equal(body.version,"1");assert.equal(body.meta.total_matches,0);assert.equal(body.meta.returned_count,5);assert.equal(body.semantic_available,true);assert.equal(validateToolSearchResponse(body).valid,true);assert.ok(body.results.every((x:{match_type:string;unmet_filters:unknown[]})=>x.match_type==="alternative" && x.unmet_filters.length>0));assert.ok(!JSON.stringify(body).includes('"rrf_score"') && !JSON.stringify(body).includes('"embedding"'));
+     await tick();
+     const trace=events.find(event=>event.request_id===body.request_id)?.trace;
+     assert.equal(trace?.engine,"hybrid-v2");
+     assert.equal(trace?.ranking_function,"search_products_hybrid_v2");
+     assert.deepEqual(trace?.ranking.map(hit=>hit.article_id),body.results.map((hit:{product:{article_id:number}})=>hit.product.article_id));
+     assert.ok(trace?.ranking.every(hit=>hit.vector_rank!==null && hit.rrf_score!==null));
+     assert.equal(trace?.counts.matches,0);
+     assert.ok(trace?.stages.some(stage=>stage.stage==="ranking" && stage.calls===1 && stage.failed===0));
+     assert.ok(!JSON.stringify(trace).includes(r.query));
+
+     p.embed=async()=>{throw new EmbeddingError("network_error");};
+     const fallback=await app.inject({method:"POST",url:"/api/search",headers:{authorization:"Bearer "+token},
+      payload:{...r,limit:20}});
+     assert.equal(fallback.statusCode,200);
+     await tick();
+     const actual=events.find(event=>event.request_id===fallback.json().request_id)?.trace;
+     assert.equal(actual?.engine,"keyword-v2");
+     assert.equal(actual?.ranking_function,"search_products_keyword");
+     assert.equal(actual?.fallback,"product_hybrid_network_error");
+     assert.equal(actual?.counts.returned,11);
+     assert.equal(actual?.ranking.length,10);
+     assert.equal(actual?.truncated,true);
+     assert.ok(actual?.ranking.every(hit=>hit.vector_rank===null && hit.rrf_score===null));
    }finally{await app.close();}
   }));
   await t.test("SQL ใช้ไม่ได้เป็น 503 ไม่ใช่ผลค้นว่าง",async()=>{
@@ -166,6 +196,121 @@ test("hybrid alternatives คงข้อเท็จจริงและรว
   await t.test("ย้อน0010ไม่ลบเวกเตอร์และยังเรียก SQL รุ่นก่อนหน้าได้",async()=>{
    const n=(await db.query<{n:number}>("SELECT count(*)::integer n FROM product_embeddings")).rows[0]!.n;await applyMigrations(client,dir,"down");assert.equal((await db.query<{n:number}>("SELECT count(*)::integer n FROM product_embeddings")).rows[0]!.n,n);
    await reader(async()=>{const old=await db.query("SELECT catalog_search.search_products_hybrid_v1($1::text[],$2::jsonb,$3::extensions.vector,$4,$5,$6)",[["TV0108"],JSON.stringify(request()),"[1,0,0]","EM0001",hash,sha]);assert.equal(old.rows.length,1);});assert.deepEqual(await applyMigrations(client,dir,"up"),["0010_hybrid_alternatives"]);
+  });
+   await t.test("Console catalog and product readiness use published scope and read-only access",async()=>{
+    const migration="0011_console_catalog_inspection";
+    await copyFile(resolve("migrations",`${migration}.sql`),join(dir,`${migration}.sql`));
+    assert.deepEqual(await applyMigrations(client,dir,"up"),[migration]);
+    assert.deepEqual(await applyMigrations(client,dir,"up"),[]);
+    const readinessMigrations=["0012_administrator_aliases","0013_console_product_readiness"];
+    for(const name of readinessMigrations)await copyFile(resolve("migrations",`${name}.sql`),join(dir,`${name}.sql`));
+    assert.deepEqual(await applyMigrations(client,dir,"up"),readinessMigrations);
+   await db.exec(`INSERT INTO category_embeddings(category_id,model_id,embedding,document_hash,template_version,status,embedded_at)
+    SELECT category_id,'EM0001','[1,0,0]'::extensions.vector,source_hash,template_version,'ready',now()
+    FROM category_search_documents WHERE category_id='TV0108'`);
+   const token="s".repeat(43),cookie=`search_console_dev=${token}`;
+   const catalog=createConsoleCatalogReader(pool,async db=>{
+    assert.equal((await db.query("SELECT current_user AS role,current_setting('transaction_read_only') AS readonly")).rows[0]?.role,"search_api");
+    assert.equal((await db.query("SHOW transaction_read_only")).rows[0]?.transaction_read_only,"on");
+   },{product:config(),category:config()});
+   const app=buildApp({api:null,database:null,consoleCatalog:catalog,logger:false,
+    consoleAuth:{config:{origin:"http://127.0.0.1:5173",secureCookies:false},store:{
+     async findAdmin(){return null;},async beginSession(){return null;},async recordFailure(){},async endSession(){},
+     async findSession(key){return key===sessionHash(token)?{
+      admin:{id:"f401e5d8-7930-4831-8a11-3538c0b02850",username:"fixture-admin"},expiresAt:"2030-01-01T00:00:00.000Z",
+     }:null;},
+    }},
+   });
+   const get=(path:string,headers:Record<string,string>={cookie})=>app.inject({url:`/admin/api/v1/catalog${path}`,headers});
+   const ok=async(path:string)=>{
+    const response=await get(path);assert.equal(response.statusCode,200,response.body);return response.json();
+   };
+   try {
+    await reader(async()=>{
+     assert.equal((await get("/products",{authorization:`Bearer ${"a".repeat(43)}`})).statusCode,401);
+     for(const path of ["/products?limit=101","/products?include_descendants=true","/products?min_price=21&max_price=10",
+       "/products?status=draft","/categories?after=unknown","/products/00100000"])assert.equal((await get(path)).statusCode,400,path);
+     const prefix="/products?category_id=TV0100&include_descendants=true&brand_id=BR0002&limit=1";
+     const first=await ok(prefix);
+     assert.equal(first.items.length,1);
+     assert.equal(first.next_after,first.items[0].article_id);
+     const second=await ok(`${prefix}&after=${first.next_after}`);
+     assert.ok(second.items[0].article_id>first.next_after);
+     assert.equal((await ok("/products?category_id=TV0100")).items.length,0);
+     assert.equal((await ok("/products?q=SECRET-DRAFT")).items.length,0);
+     assert.equal((await ok("/products?min_price=19000&max_price=19000&brand_id=BR0002")).items[0].price_decimal,"19000");
+     const children=await ok("/categories?parent_id=TV0100&limit=1");
+     assert.equal(children.items[0].id,"TV0107");
+     assert.equal((await ok(`/categories?parent_id=TV0100&limit=1&after=${children.next_after}`)).items[0].id,"TV0108");
+     const category=(await ok("/categories/TV0100")).item;
+     assert.deepEqual(category.path.map((item:{id:string})=>item.id),["TV0000","TV0100"]);
+     assert.equal(category.direct_products,0);
+     assert.equal(category.leaf_categories,(await ok("/categories?parent_id=TV0100")).items.length);
+     assert.equal(category.scoped_products,(await ok("/products?category_id=TV0100&include_descendants=true")).items.length);
+     assert.equal((await ok("/products/100000")).item.product.article_id,100000);
+     for(const suffix of ["","/document","/embedding"]) {
+      const draft=await get(`/products/106045${suffix}`),missing=await get(`/products/199999${suffix}`);
+      assert.equal(draft.statusCode,404);assert.equal(missing.statusCode,404);
+     }
+     assert.equal((await ok("/products/100000/document")).document.embedding_text.length>0,true);
+     assert.equal((await ok("/categories/TV0108/document")).document.keyword_text,null);
+     for(const [entity,id] of [["products","100000"],["categories","TV0108"]]){
+      const row=(await ok(`/${entity}/${id}/embedding`)).embedding;
+      assert.equal(row.status,"fresh");
+      assert.equal(row.expected_profile.configuration_hash,hash);
+      assert.equal(row.document_hash,row.stored_hash);
+      assert.equal(row.stored_dimensions,3);
+      assert.ok(!("vector" in row) && !("error_message" in row) && !("settings" in row));
+     }
+     assert.equal((await ok("/categories/TV0109/embedding")).embedding.status,"missing");
+     const inspect=async(configuration:string|null,dimensions:number|null)=>(await db.query<{status:string}>(`
+       SELECT catalog_search.inspect_embedding_v1('product','100000',$1,$2,$3,$4)->>'status' AS status`,
+     [configuration===null?null:"EM0001",configuration,sha,dimensions])).rows[0]?.status;
+     assert.equal(await inspect("c".repeat(64),3),"model_unavailable");
+     assert.equal(await inspect(hash,4),"model_unavailable");
+     assert.equal(await inspect(hash,null),"model_unavailable");
+     assert.equal(await inspect(null,null),"not_configured");
+     await assert.rejects(db.exec("SELECT embedding FROM public.product_embeddings"),{code:"42501"});
+     await assert.rejects(db.exec("SELECT * FROM public.category_search_documents"),{code:"42501"});
+    });
+     await db.exec("UPDATE product_search_documents SET template_version='changed' WHERE product_id=100000");
+     await reader(async()=>assert.equal((await ok("/products/100000/embedding")).embedding.status,"stale"));
+     await db.exec(`DELETE FROM product_embeddings WHERE product_id=100001;
+       DELETE FROM product_search_documents WHERE product_id=100002`);
+     const published=(await db.query<{n:number}>("SELECT count(*)::int AS n FROM products WHERE status='published'")).rows[0]!.n;
+     await reader(async()=>{
+      assert.equal((await get("/product-readiness",{})).statusCode,401);
+      assert.equal((await get("/product-readiness?state=draft")).statusCode,400);
+      const missing=await ok("/product-readiness");
+      assert.equal(missing.model_status,"configured");
+      assert.equal(Object.values(missing.counts as Record<string,number>).reduce((a,b)=>a+b,0),published);
+      for(const [page,id] of [[missing,100002],[await ok("/product-readiness?state=embedding_missing"),100001],
+       [await ok("/product-readiness?state=stale"),100000]] as const){
+       assert.ok(page.items.some((row:{article_id:number})=>row.article_id===id));
+       assert.deepEqual(Object.keys(page.items[0]).sort(),["article_id","category_id","name_en","name_th"]);
+      }
+      const first=await ok("/product-readiness?state=ready&limit=1");
+      const second=await ok(`/product-readiness?state=ready&limit=1&after=${first.next_after}`);
+      assert.equal(first.next_after,first.items[0].article_id);
+      assert.ok(second.items[0].article_id>first.next_after);
+      assert.deepEqual(second.counts,missing.counts);
+     });
+     await db.exec("UPDATE embedding_models SET is_active=false WHERE id='EM0001'");
+     await reader(async()=>{
+      assert.equal((await ok("/products/100000/embedding")).embedding.status,"model_unavailable");
+      const unavailable=await ok("/product-readiness");
+      assert.equal(unavailable.model_status,"model_unavailable");
+      assert.equal(unavailable.counts,null);
+     });
+     await db.exec("SET ROLE anon");
+     try {
+      await assert.rejects(db.exec("SELECT catalog_search.inspect_category_document_v1('TV0108')"),{code:"42501"});
+      await assert.rejects(db.exec("SELECT catalog_search.product_readiness_v1(NULL,NULL,NULL,NULL,'ready',99999,1)"),{code:"42501"});
+     }
+     finally {await db.exec("RESET ROLE");}
+     for(const name of [...readinessMigrations].reverse())assert.deepEqual(await applyMigrations(client,dir,"down"),[name]);
+     assert.deepEqual(await applyMigrations(client,dir,"down"),[migration]);
+   } finally {await app.close();}
   });
  }finally{await db.close();await rm(dir,{recursive:true,force:true});}
 });

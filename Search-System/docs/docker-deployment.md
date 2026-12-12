@@ -8,7 +8,7 @@
 | Qwen3 embedding | `127.0.0.1:8081/v1` | Compose `embedding` |
 | PostgreSQL | `127.0.0.1:5432` | บน host เดิม |
 
-ทั้งสอง container ใช้ host networking, non-root UID/GID ของเจ้าของ config, root filesystem แบบ read-only และ `restart: "no"` หลัง reboot ต้องเปิดเอง API รอ embedding healthy ก่อนเริ่ม และยังใช้ startup gate/profile/fallback เดิม ไม่ restart embedding เมื่อ restart เฉพาะ API
+ทั้งสอง container ใช้ host networking, non-root UID/GID ของเจ้าของ config, root filesystem แบบ read-only และ `restart: "no"` หลัง reboot ต้องเปิดเอง API เริ่มได้โดยไม่รอ embedding healthy หรือ PostgreSQL ตอบ แต่ยังปฏิเสธ config ที่ไม่ถูกต้องและตรวจ identity ก่อนอ่านข้อมูล ไม่ restart embedding เมื่อ restart เฉพาะ API
 
 ## สิ่งที่ยืนยันแล้วและข้อจำกัด
 
@@ -78,7 +78,14 @@ cd "$HOME/search-tool/docker-releases/$task_revision/Search-System"
 
 ใช้ `~/search-tool/config/api.docker.json` เดิมจาก API-only Docker ซึ่งต้องเป็นเจ้าของบัญชีนี้และสิทธิ์ 600 ใน directory 700 คง token, password, model ID, profile/prefix และ checksum เดิมทั้งหมด ต้องมี HOST `100.116.20.59`, PORT `3100`, DB `127.0.0.1:5432` และ embedding `http://127.0.0.1:8081/v1`
 
-กรณีติดตั้งครั้งแรกสร้าง config ด้วย `npm run server:configure` จากไฟล์ส่วนตัวเดิมในสำเนาที่ติดตั้ง dev dependencies; จะได้ `deploy-private/api.json` ที่ PORT 3100 ส่งไฟล์นี้ผ่านช่องทางส่วนตัวและติดตั้งเป็น `api.docker.json` สิทธิ์ 600 โดยไม่เขียนทับไฟล์ที่มีอยู่ ไม่ใส่ secrets ลง Compose/env metadata/image และไม่ใช้ role ผู้ดูแลฐานเป็น runtime
+ใช้ [`.env.example`](../.env.example) เป็นแม่แบบเดียวกับเครื่องพัฒนา เก็บไฟล์ต้นทางของ BPLUTONIX ไว้ที่ `~/search-tool/config/.env` สิทธิ์ `600` และตั้งค่าฐาน/โมเดลของ host นี้ จาก release บน server ที่ติดตั้ง dev dependencies แล้วให้สร้าง config API สำหรับแต่ละรุ่น:
+
+```bash
+npm run server:configure -- --env-file "$HOME/search-tool/config/.env" \
+  --output-dir "$HOME/search-tool/config/$task_revision"
+```
+
+ผลคือ `api.json` สำหรับพอร์ต 3100 ที่มีเฉพาะค่าของ Search runtime ใช้เป็นพาธ `SEARCH_API_CONFIG` ใน metadata ของ release เก็บ mount เดิมไว้สำหรับ rollback คำสั่งไม่เขียนทับไฟล์ที่มีอยู่ Compose metadata ใช้ตั้งชื่อ image, UID และพาธเท่านั้น ดู [วิธีสร้าง JSON ของ Console](console-compose-local.md) หากใช้ Console แยก
 
 เลือก UUID ของ GTX 1060 จาก `nvidia-smi` แล้วรัน helper (ไม่ใช้ sudo):
 
@@ -86,7 +93,10 @@ cd "$HOME/search-tool/docker-releases/$task_revision/Search-System"
 read -r -p 'GPU UUID จาก nvidia-smi (GPU-...): ' task_gpu_uuid
 python3 deploy/configure-docker.py \
   --revision "$task_revision" \
-  --gpu-uuid "$task_gpu_uuid"
+  --gpu-uuid "$task_gpu_uuid" \
+  --config "$HOME/search-tool/config/$task_revision/api.json" \
+  --output "$HOME/search-tool/config/docker-stack-$task_revision.env"
+export SEARCH_COMPOSE_ENV="$HOME/search-tool/config/docker-stack-$task_revision.env"
 ```
 
 ต้องใช้ Python 3.11+ Helper ตรวจเจ้าของ/สิทธิ์ config, profile, SHA256 ของ GGUF, GPU UUID และว่า DRM card/render node ตรงกับ PCI bus ของ GPU ที่เลือก ก่อนสร้าง `~/search-tool/config/docker-stack.env` แบบ 600 **ไฟล์ใหม่เท่านั้น** ไม่แก้ config หรือบริการ ถ้าพาธโมเดลต่างใช้ `--model /absolute/path/...gguf`; ถ้า DRM node เปลี่ยนใช้ `--card-device`/`--render-device` ตามที่ตรวจจริง ไม่ตั้ง permission เป็น 666
@@ -95,8 +105,11 @@ python3 deploy/configure-docker.py \
 
 ```bash
 dc() { bash deploy/compose.sh "$@"; }
+embedding_dc() { bash deploy/compose.sh --embedding "$@"; }
 dc config --quiet
+embedding_dc config --quiet
 dc build --pull
+embedding_dc build --pull
 ```
 
 Build API และ embedding ขณะของเดิมยังรันได้ การ compile Vulkan ใช้ CPU/RAM และอาจใช้เวลาหลายนาที จัดทรัพยากรกับโหลดจริงก่อน ไม่สรุปว่า build ผ่านจนคำสั่งจบโดยไม่มี error
@@ -105,8 +118,8 @@ Build API และ embedding ขณะของเดิมยังรัน�
 
 ```bash
 dc run --rm --no-deps --entrypoint node api --version
-dc run --rm --no-deps embedding --check
-dc run --rm --no-deps --entrypoint node api dist/scripts/check-server-startup.js
+embedding_dc run --rm --no-deps embedding --check
+dc run --rm --no-deps --entrypoint node api dist/search-api/src/scripts/check-server-startup.js
 ```
 
 ต้องได้ Node 24, `embedding_container_ready` และ `server_startup_ready` ตามลำดับ `--check` ตรวจ SHA/runtime และ `--list-devices` แต่ไม่โหลดโมเดลหรือเปิดพอร์ต จึงไม่เปิดโมเดลซ้อนของเดิม หาก toolkit/Vulkan ใช้งานไม่ได้ให้หยุดขั้นตอน โดยคง systemd embedding เดิมไว้
@@ -141,22 +154,23 @@ sudo ss -ltnp '( sport = :8081 or sport = :3100 )'
 ทั้งสองพอร์ตต้องว่าง ถ้ายังมี listener ให้ตรวจผู้ครอบครอง ไม่ kill โดยเดา จากนั้น:
 
 ```bash
-dc up -d --no-build --wait --wait-timeout 300 embedding
-dc run --rm --no-deps --entrypoint node api dist/scripts/check-server-startup.js
+embedding_dc up -d --no-build --wait --wait-timeout 300 embedding
+dc run --rm --no-deps --entrypoint node api dist/search-api/src/scripts/check-server-startup.js
 dc up -d --no-build --wait --wait-timeout 300 api
 dc ps
-dc logs --tail 50 embedding api
+embedding_dc logs --tail 50 embedding
+dc logs --tail 50 api
 curl --noproxy '*' --fail --max-time 5 http://100.116.20.59:3100/health
 ```
 
-ต้องผ่านทุกคำสั่ง หากส่วนใดล้มเหลวให้ rollback ไม่เปลี่ยนเป็น CPU, พอร์ต 3000, `0.0.0.0` หรือแก้ข้อมูลฐานเพื่อให้ผ่าน API startup gate ทดลอง embedding จริงและตรวจ profile แต่ `/health` ของแต่ละบริการเป็น liveness เท่านั้น หากโมเดลเสียภายหลัง API ใช้ fallback เดิม; Compose ไม่ restart บริการเมื่อ unhealthy เพราะกำหนด restart เป็น no
+ต้องผ่านทุกคำสั่งก่อนส่งมอบ ถ้า `/health` ผ่าน ให้ตรวจ `/ready` เพิ่มด้วย (`503` ครั้งแรกอาจหมายถึงกำลังตรวจฐาน ให้เรียกซ้ำหลัง probe จบ) และตรวจ embedding/profile ด้วย `server:check` ตามขั้นตอน release เพราะ `/ready` ยืนยันทางค้นหา keyword ไม่ได้ยืนยันว่า hybrid พร้อม หากโมเดลล่ม API ยังเริ่มและใช้ keyword fallback ได้ Compose healthcheck ของ API ยังคงตรวจ `/health` และ Compose ไม่ restart บริการเมื่อ unhealthy เพราะกำหนด restart เป็น no
 
 ## 6. ตรวจจากผู้เรียกและถอน unit เดิม
 
-บน Mac/เครื่องเพื่อนใน Tailscale ในสำเนาที่ build แล้ว พร้อม `.env.peer.local` ส่วนตัว:
+บน Mac/เครื่องเพื่อนใน Tailscale ในสำเนาที่ build แล้ว ใส่ caller token ใน `SEARCH_PEER_API_TOKEN` ใน `.env`:
 
 ```bash
-node --env-file=.env.peer.local dist/scripts/check-peer-api.js --url http://100.116.20.59:3100
+npm run api:peer-check -- --url http://100.116.20.59:3100
 ```
 
 ต้องได้ `peer_integration_ready` และ `semantic_available: true` ตรวจ auth, strict JSON, search, details, draft hidden, identity และ clarification ถ้าเป็น fallback ให้ตรวจ warnings ก่อนรับงาน หาก fixture สินค้าเปลี่ยนให้ตรวจข้อมูลจริง ไม่เพิ่มสิทธิ์หรือแก้สินค้าเพื่อให้ smoke ผ่าน
@@ -177,21 +191,26 @@ systemctl --user reset-failed search-embedding.service 2>/dev/null || true
 จาก `Search-System` ของ release นี้ หรือใช้พาธเต็มถึง `deploy/compose.sh` หลังเข้า SSH ใหม่:
 
 ```bash
-bash deploy/compose.sh up -d --no-build --wait --wait-timeout 300  # เปิดทั้งคู่
+bash deploy/compose.sh --embedding up -d --no-build --wait --wait-timeout 300
+bash deploy/compose.sh up -d --no-build --wait --wait-timeout 300
+bash deploy/compose.sh --embedding ps
 bash deploy/compose.sh ps
-bash deploy/compose.sh logs --tail 50 -f api embedding
-bash deploy/compose.sh stop                                    # ปิดทั้งคู่
+bash deploy/compose.sh --embedding logs --tail 50 -f embedding
+bash deploy/compose.sh logs --tail 50 -f api
+bash deploy/compose.sh stop
+bash deploy/compose.sh --embedding stop
 bash deploy/compose.sh restart api                             # restart เฉพาะ API
 ```
 
-หลัง reboot ให้ Tailscale/ฐานพร้อม แล้วเปิดทั้งคู่เอง API จะรอโมเดล healthy ก่อน ห้ามเปิด wrapper API-only เดิมพร้อมกับ stack ใหม่นอกขั้นตอน rollback หาก replace config/model bind mount ด้วย inode ใหม่ให้ recreate container หลังวางแผนเปลี่ยน config ไม่ใช้ restart อย่างเดียว
+หลัง reboot ให้ Tailscale/ฐานพร้อม แล้วเริ่ม Embedding ให้ healthy ก่อนเริ่ม Search API ห้ามเปิด wrapper API-only เดิมพร้อมกับ stack ใหม่นอกขั้นตอน rollback หาก replace config/model bind mount ด้วย inode ใหม่ให้ recreate container หลังวางแผนเปลี่ยน config ไม่ใช้ restart อย่างเดียว
 
 ## 8. Rollback กลับ API-only Docker + host embedding
 
 ใช้เมื่อย้ายจาก `3b8e819` ตามขั้นตอนข้างต้น รันบน Ubuntu ใน release ใหม่:
 
 ```bash
-dc stop api embedding
+dc stop api
+embedding_dc stop embedding
 sudo ss -ltnp '( sport = :8081 or sport = :3100 )'
 ```
 

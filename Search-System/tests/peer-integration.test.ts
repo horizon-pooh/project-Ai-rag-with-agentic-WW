@@ -4,8 +4,8 @@ import {readFile} from "node:fs/promises";
 import {createServer} from "node:http";
 import {execFile} from "node:child_process";
 import {promisify} from "node:util";
-import {privateApiUrl,boundedJson} from "../src/deployment/private-http.js";
-import {checkPeerIntegration,type PeerCall} from "../src/deployment/peer-check.js";
+import {privateApiUrl,boundedJson} from "../shared/src/deployment/private-http.js";
+import {checkPeerIntegration,type PeerCall} from "../shared/src/deployment/peer-check.js";
 const exec=promisify(execFile),token="test-only-token-123456789012345678901234567890";
 const raw=JSON.parse(await readFile(new URL("../docs/examples/tool-search-v1/strict-response.json",import.meta.url),"utf8"));
 const search=structuredClone(raw);for(const r of search.results)r.product.category_id="AP0101";search.resolved_categories=["AP0101"];
@@ -28,5 +28,5 @@ test("draft หลุดหรือ auth ไม่ทำงานต้อง�
 test("CLI peer ทำงานจาก process ที่ไม่มี database env",async()=>{
  const server=createServer(async(req,res)=>{let text="";for await(const c of req)text+=c;const r=await call(req.url!,text?JSON.parse(text):undefined,req.headers.authorization==="Bearer "+token);res.writeHead(r.http_status,{"content-type":"application/json"});res.end(JSON.stringify(r.body));});
  await new Promise<void>(r=>server.listen(0,"127.0.0.1",r));const address=server.address();if(!address||typeof address==="string")throw Error();
- try{const env:NodeJS.ProcessEnv={...process.env,DATA_SOURCE:"mock",SEARCH_API_TOKEN:token};delete env.SEARCH_DATABASE_URL;delete env.SEARCH_DATABASE_PASSWORD;const r=await exec(process.execPath,["--import","tsx","src/scripts/check-peer-api.ts","--url","http://127.0.0.1:"+address.port],{env,maxBuffer:1024*1024});assert.ok(r.stdout.includes("peer_integration_ready"));assert.ok(!r.stdout.includes(token));}finally{await new Promise<void>((r,j)=>server.close(e=>e?j(e):r()));}
+ try{const env:NodeJS.ProcessEnv={...process.env,DATA_SOURCE:"mock",SEARCH_API_TOKEN:token};delete env.SEARCH_DATABASE_URL;delete env.SEARCH_DATABASE_PASSWORD;const r=await exec(process.execPath,["--import","tsx","search-api/src/scripts/check-peer-api.ts","--url","http://127.0.0.1:"+address.port],{env,maxBuffer:1024*1024});assert.ok(r.stdout.includes("peer_integration_ready"));assert.ok(!r.stdout.includes(token));}finally{await new Promise<void>((r,j)=>server.close(e=>e?j(e):r()));}
 });

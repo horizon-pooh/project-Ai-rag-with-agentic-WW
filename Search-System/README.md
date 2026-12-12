@@ -10,7 +10,7 @@
 
 ## เริ่มใช้งาน
 
-รันคำสั่งในโฟลเดอร์ `Search-System` ใช้ไฟล์ `.env` เดิม หากยังไม่มีให้คัดลอกจาก `.env.example` แล้วตั้งค่าฐานข้อมูลและรหัสเรียก API
+รันคำสั่งในโฟลเดอร์ `Search-System` แก้ค่าที่ `.env` ไฟล์เดียวทั้ง API, Console และคำสั่ง CLI หากยังไม่มีให้คัดลอกจาก [`.env.example`](.env.example) และตั้งสิทธิ์ `600` บน BPLUTONIX ใช้แม่แบบเดียวกันกับค่าของเครื่องนั้น แล้วสร้างไฟล์ mount แยกตามบริการด้วย `server:configure` ตาม [คู่มือ Docker](docs/docker-deployment.md)
 
 ```bash
 npm ci
@@ -19,6 +19,8 @@ npm run dev
 ```
 
 พัฒนาบน Mac ต้องเปิด SSH tunnel ไปฐานก่อน รหัสผ่านและ token เก็บในไฟล์ `.env` ส่วนตัวนอก Git
+
+ถ้าย้ายจากชุดไฟล์เดิม ให้สำรอง `.env` แล้วเติมค่าจาก `.env.*.local` ลงในไฟล์หลักโดยคงชื่อเดิม ยกเว้น `SEARCH_API_TOKEN` จากไฟล์ peer ให้ย้ายเป็น `SEARCH_PEER_API_TOKEN` ค่า DB และโมเดลอาจต่างกันระหว่าง Mac กับ BPLUTONIX แม้ใช้ชื่อคีย์และแม่แบบเดียวกัน
 
 ## API
 
@@ -42,6 +44,9 @@ npm run dev
 - [วัดความเร็วและตรวจสิทธิ์](docs/search-performance.md)
 - [ผลวัดรอบปัจจุบัน](docs/search-performance-results.md)
 - [Docker สำหรับ API + embedding และ rollback](docs/docker-deployment.md)
+- [Docker Compose สำหรับ Console ในเครื่องทดสอบ](docs/console-compose-local.md)
+- [คู่มือสาธิตและกู้คืน Search Dev Console](docs/dev-console/demo-and-recovery-th.md)
+- [รายงาน Search Dev Console ส่งอาจารย์](docs/dev-console/instructor-report-th.md)
 - [ส่งต่อให้ระบบสนทนา](docs/integration-handoff.md)
 
 ## ตรวจโค้ด

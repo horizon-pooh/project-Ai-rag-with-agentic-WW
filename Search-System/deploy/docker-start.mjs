@@ -1,5 +1,5 @@
 // Check Docker's fixed binding before the shared API startup gate.
-import { loadServerEnvironment } from "../dist/deployment/server-config.js";
+import { loadServerEnvironment } from "../dist/shared/src/deployment/server-config.js";
 
 try {
   const path = process.env.SEARCH_SERVER_CONFIG;
@@ -16,5 +16,5 @@ try {
   process.exit(1);
 }
 
-// Preserve the existing read-only DB/model startup gate and signal handling.
-await import("../dist/scripts/start-server-release.js");
+// Keep config validation hard; dependency checks recover after process startup.
+await import("../dist/search-api/src/scripts/start-server-release.js");

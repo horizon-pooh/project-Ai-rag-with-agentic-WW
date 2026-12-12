@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join,resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import type { ClientBase,PoolClient } from "pg";
-import { applyMigrations } from "../src/database/migrations.js";
-import { createMetadataRepository } from "../src/repositories/metadata.repository.js";
+import { applyMigrations } from "../shared/src/database/migrations.js";
+import { createMetadataRepository } from "../shared/src/repositories/metadata.repository.js";
 
 test("metadata migration and read adapter on isolated PostgreSQL",async t => {
   const db=new PGlite();

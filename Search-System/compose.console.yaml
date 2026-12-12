@@ -1,0 +1,107 @@
+name: search-console
+
+x-local-runtime: &local-runtime
+  network_mode: host
+  restart: "no"
+  user: "${CONSOLE_LOCAL_UID:?Set the non-root config owner UID}:${CONSOLE_LOCAL_GID:?Set the config owner GID}"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  stop_grace_period: 30s
+  pull_policy: "${CONSOLE_LOCAL_PULL_POLICY:-never}"
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  api:
+    <<: *local-runtime
+    image: ${CONSOLE_LOCAL_RUNTIME_IMAGE:?Set a local revision-tagged runtime image}
+    build:
+      context: .
+      target: ${CONSOLE_LOCAL_RUNTIME_TARGET:-console-api}
+    command: ["node", "dist/console-api/src/scripts/start-console-container.js"]
+    environment:
+      CONSOLE_API_CONFIG_FILE: /run/search-console/api.json
+      CONSOLE_LOCAL_PROXY_ENABLED: "${CONSOLE_LOCAL_PROXY_ENABLED:-true}"
+    volumes:
+      - type: bind
+        source: ${CONSOLE_LOCAL_API_CONFIG:?Set the absolute path of the private API JSON}
+        target: /run/search-console/api.json
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - --input-type=module
+        - -e
+        - |
+          import {loadConsoleContainerEnvironment} from './dist/console-api/src/deployment/console-container-config.js';
+          try {
+            const {HOST, PORT} = await loadConsoleContainerEnvironment(process.env.CONSOLE_API_CONFIG_FILE, 'api', process.env.CONSOLE_LOCAL_PROXY_ENABLED === 'true');
+            const response = await fetch('http://' + HOST + ':' + PORT + '/health', {signal: AbortSignal.timeout(2000), redirect: 'error'});
+            const body = await response.json();
+            if (!response.ok || body.service !== 'search-system' || body.status !== 'ok') process.exitCode = 1;
+          } catch {process.exitCode = 1;}
+      interval: 10s
+      timeout: 4s
+      start_period: 20s
+      retries: 3
+
+  worker:
+    <<: *local-runtime
+    restart: unless-stopped
+    image: ${CONSOLE_LOCAL_RUNTIME_IMAGE:?Set a local revision-tagged runtime image}
+    build:
+      context: .
+      target: ${CONSOLE_LOCAL_RUNTIME_TARGET:-console-api}
+    command: ["node", "dist/console-api/src/scripts/run-console-worker.js"]
+    environment:
+      CONSOLE_WORKER_CONFIG_FILE: /run/search-console/worker.json
+    volumes:
+      - type: bind
+        source: ${CONSOLE_LOCAL_WORKER_CONFIG:?Set the absolute path of the private worker JSON}
+        target: /run/search-console/worker.json
+        read_only: true
+        bind:
+          create_host_path: false
+
+  frontend:
+    image: ${CONSOLE_FRONTEND_IMAGE:-search-console-frontend:local}
+    pull_policy: "${CONSOLE_LOCAL_PULL_POLICY:-never}"
+    build:
+      context: .
+      target: console-frontend
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      CONSOLE_FRONTEND_HOST: ${CONSOLE_FRONTEND_HOST:-}
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m,mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 15s
+
+  migration:
+    <<: *local-runtime
+    profiles: ["tools"]
+    image: ${CONSOLE_LOCAL_MIGRATION_IMAGE:?Set a local revision-tagged migration image}
+    build:
+      context: .
+      target: console-migration
+    entrypoint: ["node"]
+    command: ["dist/console-api/src/scripts/migrate-console-database.js", "plan"]
+    environment:
+      CONSOLE_MIGRATION_CONFIG_FILE: /run/search-console/migration.json
+    volumes:
+      - type: bind
+        source: ${CONSOLE_LOCAL_MIGRATION_CONFIG:?Set the absolute path of the private migration JSON}
+        target: /run/search-console/migration.json
+        read_only: true
+        bind:
+          create_host_path: false

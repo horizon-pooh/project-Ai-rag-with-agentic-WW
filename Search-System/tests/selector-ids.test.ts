@@ -6,11 +6,11 @@ import {join,resolve} from "node:path";
 import {PGlite} from "@electric-sql/pglite";
 import {pg_trgm} from "@electric-sql/pglite/contrib/pg_trgm";
 import type {ClientBase,PoolClient} from "pg";
-import {parseToolSearchRequest} from "../src/validation/tool-search.validation.js";
-import type {ToolSearchFilters} from "../src/types/tool-search.types.js";
-import {applyMigrations} from "../src/database/migrations.js";
-import {resolveCategoryFilters} from "../src/services/category-selector.service.js";
-import {createTypedFilterRepository} from "../src/repositories/typed-filter.repository.js";
+import {parseToolSearchRequest} from "../shared/src/validation/tool-search.validation.js";
+import type {ToolSearchFilters} from "../shared/src/types/tool-search.types.js";
+import {applyMigrations} from "../shared/src/database/migrations.js";
+import {resolveCategoryFilters} from "../shared/src/services/category-selector.service.js";
+import {createTypedFilterRepository} from "../shared/src/repositories/typed-filter.repository.js";
 
 for(const [name,input] of Object.entries({
  categoryOnly:{filters:{category_ids:["TV0108"]}},featureOnly:{filters:{feature_ids_all:["FT0023"]}},

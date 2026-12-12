@@ -18,14 +18,13 @@
 
 ## เปิดใช้
 
-เปิดโมเดลและรอ health ก่อน Node ใช้ profile เดิมใน `.env.embedding.local` กับ `EM0001` ที่ตรวจแล้ว ไม่ลงทะเบียนโมเดลใหม่เพื่อเปิดฟีเจอร์นี้
+เปิดโมเดลและรอ health ก่อน Node ใช้ profile เดิมใน `.env` กับ `EM0001` ที่ตรวจแล้ว ตั้ง `SEARCH_PRODUCT_HYBRID_ENABLED=true` โดยไม่ต้องลงทะเบียนโมเดลใหม่
 
 ```bash
-cp -n .env.product-hybrid.example .env.product-hybrid.local
 npm run dev:hybrid
 ```
 
-คำสั่งนี้โหลด `.env`, `.env.embedding.local`, `.env.category-semantic.local` และ `.env.product-hybrid.local` ต้องมีไฟล์เหล่านี้ และโหลด `.env.query-cache.local` เพิ่มเมื่อมี ส่วน `npm run dev` ยังคงทางเดิมตาม environment ที่โหลด
+ทั้ง `dev:hybrid` และ `dev` อ่านค่าจาก `.env`; ให้เปิดหรือปิดฟีเจอร์จากไฟล์นี้
 
 ลองหมวดที่ตรวจแล้วว่าเวกเตอร์ครบ เช่น AP0101 เครื่องซักผ้าฝาหน้า:
 

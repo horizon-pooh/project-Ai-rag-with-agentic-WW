@@ -33,10 +33,10 @@ OR ระหว่างหมวด/แบรนด์ AND ระหว่า�
 
 ## ตรวจจากเครื่องผู้เรียก
 
-คัดลอก .env.peer.example เป็น .env.peer.local แล้วใส่เฉพาะ caller token ผ่านช่องทางส่วนตัว ในสำเนาโปรเจกต์ที่ build แล้ว:
+ใส่เฉพาะค่า `SEARCH_PEER_API_TOKEN` ใน `.env` บนเครื่องผู้เรียก ในสำเนาโปรเจกต์ที่ build แล้ว:
 
 ```bash
-node --env-file=.env.peer.local dist/scripts/check-peer-api.js --url http://100.116.20.59:3100
+npm run api:peer-check -- --url http://100.116.20.59:3100
 ```
 
 ต้องได้ peer_integration_ready ตรวจค้น รายละเอียด draft identity lock และ JSON ผิดด้วย token ที่ถูกต้อง การผ่าน /health อย่างเดียวไม่พอ ผู้เรียกไม่ต้องตั้ง DATA_SOURCE หรือ SEARCH_DATABASE_PASSWORD

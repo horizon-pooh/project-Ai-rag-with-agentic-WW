@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "items": [
+    {"article_id": 100000, "category_id": "PT0101", "price": "1990.00"},
+    {"article_id": 100001, "category_id": "PT0101", "price": "2490.00"},
+    {"article_id": 100002, "category_id": "PT0101", "price": "3290.00"}
+  ]
+}

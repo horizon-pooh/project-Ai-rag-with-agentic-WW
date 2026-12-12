@@ -1,0 +1,180 @@
+name: Search-System images
+
+on:
+  push:
+    branches: [main, feature/search-dev-console]
+    paths:
+      - Search-System/**
+      - '!Search-System/releases/arcane/**'
+      - .github/workflows/search-system-images.yml
+  workflow_dispatch:
+    inputs:
+      migrations_applied:
+        description: Confirm database migrations were applied outside CI
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: Search-System
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            Search-System/package-lock.json
+            Search-System/frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm --prefix frontend ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm --prefix frontend test
+      - run: npm run build:console
+      - run: npm run test:docker
+      - name: Smoke test Console frontend image
+        run: |
+          set -euo pipefail
+          image=search-console-frontend:ci
+          address=100.116.20.59
+          base="http://$address:3190"
+          docker build --target console-frontend --tag "$image" .
+          sudo ip addr add "$address/32" dev lo
+          container=
+          cleanup() {
+            if [ -n "$container" ]; then docker rm -f "$container" >/dev/null; fi
+            sudo ip addr del "$address/32" dev lo
+          }
+          trap cleanup EXIT
+          container=$(docker run -d --network host --read-only --tmpfs /tmp \
+            --cap-drop ALL -e "CONSOLE_FRONTEND_HOST=$address" "$image")
+          page=$(mktemp)
+          curl --noproxy '*' --retry 5 --retry-connrefused --retry-delay 1 \
+            --max-time 5 --fail --silent --show-error "$base/console/" -o "$page"
+          asset=$(grep -oE '/console/assets/[A-Za-z0-9_-]+\.js' "$page" | head -n 1)
+          curl --noproxy '*' --fail --silent --show-error "$base$asset" -o /dev/null
+          curl --noproxy '*' --fail --silent --show-error -H 'Accept: text/html' \
+            "$base/console/overview" | cmp - "$page"
+          test "$(curl --noproxy '*' --silent -o /dev/null -w '%{http_code}' \
+            -H 'Accept: text/html' "$base/console/assets/missing-12345678.js")" = 404
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - target: search-api
+            package: search-system
+          - target: console-api
+            package: search-console-api
+          - target: console-frontend
+            package: search-console-frontend
+          - target: console-migration
+            package: search-console-migration
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        id: image
+        with:
+          context: ./Search-System
+          target: ${{ matrix.target }}
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/${{ github.repository_owner }}/${{ matrix.package }}:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Show image reference for Arcane
+        env:
+          PACKAGE: ${{ matrix.package }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          echo "### \`${PACKAGE}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`ghcr.io/${GITHUB_REPOSITORY_OWNER}/${PACKAGE}@${DIGEST}\`" >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    if: github.ref == 'refs/heads/main'
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: search-arcane-release-main
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish Compose manifests on main
+        env:
+          MIGRATIONS_APPLIED: ${{ inputs.migrations_applied }}
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          if ! git diff --quiet "$GITHUB_SHA" origin/main -- .github/workflows/search-system-images.yml \
+            Search-System/ ':(exclude)Search-System/releases/arcane/**'; then
+            echo 'A newer Search-System revision is on main; this release will not replace it.'
+            exit 0
+          fi
+          git switch --detach origin/main
+          release_dir=Search-System/releases/arcane
+          if [ -f "$release_dir/search-console.yaml" ]; then
+            prior=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["x-search-release"])' \
+              "$release_dir/search-console.yaml")
+            if ! git diff --quiet "$prior" "$GITHUB_SHA" -- Search-System/migrations Search-System/migrations-console; then
+              if [ "$MIGRATIONS_APPLIED" != true ]; then
+                echo 'Migrations changed. Apply them first, then run this workflow on main with migrations_applied enabled.'
+                exit 1
+              fi
+            fi
+          fi
+          for package in search-system search-console-api search-console-frontend search-console-migration; do
+            digest=$(docker buildx imagetools inspect "ghcr.io/$GITHUB_REPOSITORY_OWNER/$package:$GITHUB_SHA" \
+              --format '{{json .Manifest}}' | jq -er '.digest // .Digest')
+            variable=${package^^}
+            export "${variable//-/_}_DIGEST=$digest"
+          done
+          mkdir -p "$release_dir"
+          render() {
+            docker compose --env-file /dev/null -f "Search-System/$1" --profile tools config \
+              --no-interpolate --no-env-resolution --no-path-resolution --format json |
+              python3 Search-System/scripts/render-arcane-release.py "$2" "$GITHUB_SHA" \
+                > "$release_dir/$2.yaml"
+          }
+          render compose.search-api.yaml search-system
+          render compose.console.yaml search-console
+          git add -- "$release_dir/search-system.yaml" "$release_dir/search-console.yaml"
+          if git diff --cached --quiet; then exit 0; fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "deploy(search): release ${GITHUB_SHA:0:12}"
+          git push origin HEAD:refs/heads/main

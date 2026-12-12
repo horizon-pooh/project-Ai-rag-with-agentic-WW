@@ -34,3 +34,13 @@ EMBEDDING_STORAGE_TEST_HOST=/private/tmp/your-test-socket EMBEDDING_STORAGE_TEST
 ชุดประเมินใช้ `SEARCH_EVALUATION_TEST_MODE=native`, `SEARCH_EVALUATION_TEST_HOST` และ `SEARCH_EVALUATION_TEST_PORT` แล้วรัน `tests/search-evaluation-integration.test.ts` ใน cluster ใหม่ เวกเตอร์ fixture ใช้ตรวจสูตร ไม่ใช้รายงานคุณภาพโมเดลจริง
 
 ชุด plan ใช้ `SEARCH_PLAN_TEST_MODE=native`, `SEARCH_PLAN_TEST_HOST` และ `SEARCH_PLAN_TEST_PORT` แล้วรัน `tests/search-plan-audit.test.ts` บน cluster ใหม่ ชุดนี้ยืนยัน timeout จริงด้วย native ส่วน PGlite ต้องแสดง review_required แทนการอ้างว่ายกเลิก query ได้แล้ว
+
+## Deadline ของ Search API
+
+จาก `Search-System/` ใช้ PostgreSQL 18 และให้ `initdb` กับ `pg_ctl` อยู่ใน `PATH` รันด้วยบัญชีที่ไม่ใช่ root:
+
+```bash
+SEARCH_DEADLINE_TEST_NATIVE=1 node --import tsx --test tests/search-deadline-native.test.ts
+```
+
+ชุดนี้สร้างและปิด cluster ชั่วคราวของตัวเอง ใช้พอร์ต TCP แบบสุ่มบน loopback ไม่อ่าน `.env` ของแอป และไม่ต้องมีข้อมูลสินค้าหรือ pgvector ใช้ `pg_sleep` และ `pg_stat_activity` ยืนยันว่า SQL หยุดเมื่อ caller disconnect ก่อนหมดเวลา SQL จากนั้นตรวจว่าคำขอถัดไปใช้ pool ได้ และตรวจแยกว่าการ `ROLLBACK` หลัง statement timeout ใช้ connection เดิมได้

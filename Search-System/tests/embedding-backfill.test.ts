@@ -8,14 +8,17 @@ import {vector} from "@electric-sql/pglite-pgvector";
 import {pg_trgm} from "@electric-sql/pglite/contrib/pg_trgm";
 import {pgcrypto} from "@electric-sql/pglite/contrib/pgcrypto";
 import {Client,type ClientBase,type PoolClient} from "pg";
-import {applyMigrations} from "../src/database/migrations.js";
-import {EmbeddingBackfillRepository,registerEmbeddingModel} from "../src/repositories/embedding-backfill.repository.js";
-import {embeddingConfigurationHash} from "../src/config/embedding.config.js";
-import {runEmbeddingBackfill,retryDelay,type BackfillProvider} from "../src/embeddings/backfill.runner.js";
-import {EmbeddingError,type EmbeddingProfile} from "../src/embeddings/embedding.types.js";
-import {backfillArguments} from "../src/embeddings/backfill.cli.js";
-import {validateBackfillOptions,type BackfillOptions} from "../src/embeddings/backfill.types.js";
-import {createLlamaEmbeddingProvider} from "../src/embeddings/llama-embedding.provider.js";
+import {applyMigrations} from "../shared/src/database/migrations.js";
+import {EmbeddingBackfillRepository,registerEmbeddingModel} from "../shared/src/repositories/embedding-backfill.repository.js";
+import {embeddingConfigurationHash} from "../shared/src/config/embedding.config.js";
+import {runEmbeddingBackfill,retryDelay,type BackfillProvider} from "../shared/src/embeddings/backfill.runner.js";
+import {EmbeddingError,type EmbeddingProfile} from "../shared/src/embeddings/embedding.types.js";
+import {backfillArguments} from "../shared/src/embeddings/backfill.cli.js";
+import {validateBackfillOptions,type BackfillOptions} from "../shared/src/embeddings/backfill.types.js";
+import {createLlamaEmbeddingProvider} from "../shared/src/embeddings/llama-embedding.provider.js";
+import {createConsoleEmbeddingJob} from "../console-api/src/runtime/console-embedding-job.js";
+import type {JobHandler} from "../console-api/src/runtime/console-job-worker.js";
+import {selectedEmbeddingKind} from "../console-api/src/repositories/console-jobs.repository.js";
 const profile:EmbeddingProfile={provider:"llama_cpp",model:"fixture-local",dimensions:3,distanceMetric:"cosine",version:"fixture-v1",pooling:"last",normalization:"server_l2",contextTokens:2048,runtimeVersion:"fixture-build",artifact:"fixture.gguf",query:{prefix:""},document:{prefix:""}};
 const sha="b".repeat(64),hash=embeddingConfigurationHash(profile);
 const options=(patch:Partial<BackfillOptions>={}):BackfillOptions=>({kind:"category",modelId:"EM0001",limit:3,maxTokens:10000,maxSeconds:30,maxAttempts:3,leaseSeconds:120,...patch});
@@ -127,12 +130,95 @@ test("backfill uses existing storage, exact registry and fenced resumable publis
    const d=(await repo.page("category",null,1))[0]!;assert.equal(await worker(()=>repo.claim("category",d,"EM0001",3,120)),null);
    await db.exec("UPDATE embedding_models SET dimensions=3 WHERE id='EM0001'");
   });
-  await t.test("product publication changed to draft fences completion through RLS",async()=>{
+   await t.test("product publication changed to draft fences completion through RLS",async()=>{
    await clear();const d=(await repo.page("product",null,1))[0]!,c=await worker(()=>repo.claim("product",d,"EM0001",3,120));
    await db.query("UPDATE products SET status='draft' WHERE id=$1",[Number(d.id)]);
    try{assert.equal(await worker(()=>repo.finish("product",c!,"EM0001",{vector:[1,0,0]})),false);}
    finally{await db.query("UPDATE products SET status='published' WHERE id=$1",[Number(d.id)]);}
-  });
+   });
+   const jobInput=(mode:"dry_run"|"write"):Parameters<JobHandler>[0]["job"]=>({
+      id:"fixture",kind:"embedding",attempt:1,scope:"categories",checkpoint:null,configuration_version:null,
+    options:{mode,model_id:"EM0001",configuration_hash:hash,artifact_sha256:sha,max_documents:2,max_tokens:11,max_seconds:30},
+   });
+   const adapter=(provider:BackfillProvider)=>createConsoleEmbeddingJob({
+    repo,provider,profile,artifactSha256:sha,checkDatabase:async()=>{},
+   });
+    await t.test("Console dry run previews eligible documents within budget without a catalog mutation",async()=>{
+    await clear();
+    const job=jobInput("dry_run"),p=fakeProvider(),signal=new AbortController().signal;
+    await worker(()=>adapter(p)({job,signal,async save(value){job.checkpoint=value;}}));
+    assert.equal(p.calls,0);
+    assert.equal(job.checkpoint?.stopped,"token_budget");
+    assert.match(String(job.checkpoint?.after),/^[A-Z]{2}\d{4}$/);
+    assert.equal((await db.query<{n:number}>("SELECT count(*)::integer n FROM category_embeddings")).rows[0]!.n,0);
+    });
+    await t.test("selected product jobs never write an unreviewed or changed source",async()=>{
+     await clear();
+     const {rows:products}=await db.query<{article_id:number;fingerprint:string}>(`
+       SELECT product_id AS article_id,encode(sha256(convert_to(content_hash||':'||template_version,'UTF8')),'hex') AS fingerprint
+       FROM product_search_documents WHERE product_id IN (100000,100006) ORDER BY product_id`);
+     const makeJob=(mode:"dry_run"|"write"):Parameters<JobHandler>[0]["job"]=>{
+       const job=jobInput(mode);
+       return {...job,kind:selectedEmbeddingKind,scope:"products",options:{...job.options!,products,max_tokens:100}};
+     };
+     const signal=new AbortController().signal,p=fakeProvider(),handler=adapter(p);
+     const preview=makeJob("dry_run");
+     await worker(()=>handler({job:preview,signal,async save(value){preview.checkpoint=value;}}));
+     assert.equal((preview.checkpoint?.progress as {eligible:number}).eligible,2);
+     assert.equal(p.calls,0);
+     const write=makeJob("write");
+     const before=(await db.query<{template_version:string}>("SELECT template_version FROM product_search_documents WHERE product_id=100006")).rows[0]!;
+     await db.exec("UPDATE product_search_documents SET template_version='changed-after-review' WHERE product_id=100006");
+     try {
+      await worker(()=>handler({job:write,signal,async save(value){write.checkpoint=value;}}));
+      assert.equal(p.calls,1);
+      assert.deepEqual((await db.query("SELECT product_id FROM product_embeddings ORDER BY product_id")).rows,[{product_id:100000}]);
+     } finally {await db.query("UPDATE product_search_documents SET template_version=$1 WHERE product_id=100006",[before.template_version]);}
+    });
+   await t.test("Console reconciles a committed vector after checkpoint failure without spending tokens twice",async()=>{
+    await clear();
+    const job=jobInput("write"),p=fakeProvider(),signal=new AbortController().signal;
+    job.options!.max_tokens=12;
+    const run=adapter(p);
+    await assert.rejects(()=>worker(()=>run({job,signal,async save(value){
+     if(value.pending===null && p.calls===1)throw new Error("Console checkpoint write failed after catalog commit");
+     job.checkpoint=value;
+    }})),/after catalog commit/);
+    const reservation=job.checkpoint?.pending as Parameters<typeof repo.reservationIsReady>[1];
+    assert.equal(p.calls,1);
+    assert.equal((await db.query<{status:string}>("SELECT status FROM category_embeddings WHERE category_id=$1",[reservation.id])).rows[0]?.status,"ready");
+    const resumedProvider=fakeProvider();
+    await worker(()=>adapter(resumedProvider)({job:{...job,attempt:2},signal,async save(value){job.checkpoint=value;}}));
+    assert.equal(resumedProvider.calls,1);
+    assert.deepEqual(job.checkpoint?.progress,{scanned:2,total_tokens:12,eligible:2,ready:2,failed:0,lost_lease:0,
+     claim_skipped:0,invalid_source:0,invalid_input:0,over_context:0,unconfirmed:0});
+    assert.equal(job.checkpoint?.stopped,"document_limit");
+    await db.query("UPDATE category_search_documents SET template_version='changed-after-commit' WHERE category_id=$1",[reservation.id]);
+    try {
+     await worker(async()=>{
+      await repo.assertModel("EM0001",profile,sha);
+      assert.equal(await repo.reservationIsReady("category",reservation,"EM0001"),false);
+     });
+    } finally {
+     await db.query("UPDATE category_search_documents SET template_version=$2 WHERE category_id=$1",[reservation.id,reservation.template]);
+    }
+   });
+   await t.test("Console refuses profile drift and does not start more inference after its saved deadline",async()=>{
+    await clear();
+    const job=jobInput("write"),p=fakeProvider(),signal=new AbortController().signal;
+    const run=adapter(p);
+    const save:Parameters<JobHandler>[0]["save"]=async value=>{job.checkpoint=value;};
+    await assert.rejects(()=>run({job:{...job,options:{...job.options!,artifact_sha256:"a".repeat(64)}},signal,save}),/profile/);
+    // Stop at the first reservation, then simulate a resume after the same job's deadline.
+    await assert.rejects(()=>worker(()=>run({job,signal,async save(value){
+     if(value.pending)throw new Error("interrupted");
+     job.checkpoint=value;
+    }})),/interrupted/);
+    job.checkpoint!.deadline_ms=Date.now()-1;
+    await worker(()=>run({job:{...job,attempt:2},signal,save}));
+    assert.equal(job.checkpoint?.stopped,"time_budget");
+    assert.equal(p.calls,0);
+   });
   if(native)await t.test("native concurrent sessions race for one job: exactly one lease wins",async()=>{
    await clear();const d=(await repo.page("category",null,1))[0]!,a=new Client(nativeOptions()),b=new Client(nativeOptions());
    try{await a.connect();await b.connect();await a.query("SET ROLE embedding_worker");await b.query("SET ROLE embedding_worker");

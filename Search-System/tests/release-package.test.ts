@@ -29,7 +29,13 @@ test("Compose wrapper preserves argument boundaries and never sources private me
   const {stdout}=await exec("bash",[resolve("deploy/compose.sh"),"logs","--tail","50","api"],{env:{...process.env,SEARCH_COMPOSE_ENV:config,PATH:dir+":"+process.env.PATH}});
   const args=stdout.trim().split("\n");
   assert.deepEqual(args.slice(0,4),["docker","compose","--env-file",config]);
+  assert.equal(args[args.indexOf("-f")+1],resolve("compose.search-api.yaml"));
   assert.deepEqual(args.slice(-4),["logs","--tail","50","api"]);
+  const {stdout:embedding}=await exec("bash",[resolve("deploy/compose.sh"),"--embedding","ps"],{env:{...process.env,SEARCH_COMPOSE_ENV:config,PATH:dir+":"+process.env.PATH}});
+  const embeddingArgs=embedding.trim().split("\n");
+  assert.equal(embeddingArgs[embeddingArgs.indexOf("--project-name")+1],"embedding-model");
+  assert.equal(embeddingArgs[embeddingArgs.indexOf("-f")+1],resolve("compose.embedding.yaml"));
+  assert.equal(embeddingArgs.at(-1),"ps");
   await assert.rejects(stat(marker));
  }finally{await rm(dir,{recursive:true,force:true});}
 });

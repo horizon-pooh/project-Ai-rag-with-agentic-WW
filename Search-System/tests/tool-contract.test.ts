@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import Fastify from "fastify";
-import { searchRequestSchema } from "../src/schemas/search-request.schema.js";
-import { parseToolSearchRequest, TOOL_AJV_OPTIONS, validateToolSearchResponse } from "../src/validation/tool-search.validation.js";
-import type { SearchResultsResponse, ToolSearchResult } from "../src/types/tool-search.types.js";
+import { searchRequestSchema } from "../shared/src/schemas/search-request.schema.js";
+import { parseToolSearchRequest, TOOL_AJV_OPTIONS, validateToolSearchResponse } from "../shared/src/validation/tool-search.validation.js";
+import type { SearchResultsResponse, ToolSearchResult } from "../shared/src/types/tool-search.types.js";
 
 const validRequest = () => ({
   query: "ทีวี", semantic_query: "ทีวีสำหรับดูหนัง",
