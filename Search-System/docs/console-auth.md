@@ -18,7 +18,7 @@ Console ใช้ session cookie แยกจาก Bearer token ของ Publi
 3. ใน `.env` ตาม [แม่แบบ](../.env.example) ตั้งค่า runtime เป็นบัญชี `search_console_api` เปิด `CONSOLE_DATABASE_ENABLED=true` และให้ `CONSOLE_ORIGIN` ตรง origin ของ browser **ไม่มี trailing slash** แล้วรันจาก `Search-System/`:
 
    ```bash
-   node --import tsx src/server.ts
+   node --import tsx search-api/src/server.ts
    ```
 
 HTTPS เป็นข้อกำหนดสำหรับ production; HTTP ใช้กับ dev loopback หรือ [Console ทดสอบที่เปิดให้ฟัง IPv4 ของ Tailscale โดยชัดเจน](console-compose-local.md#เข้า-console-ผ่านเลข-ip-ของ-tailscale) ถ้าฐาน Console ใช้ไม่ได้หรือ migration ยังไม่ครบ โปรเซสยังเริ่มได้ แต่ login/session ตอบ `503` เมื่อไม่สามารถยืนยันกับฐาน ดูการ mount ไฟล์แยกตาม role ใน [Compose สำหรับ Console ในเครื่อง](console-compose-local.md)

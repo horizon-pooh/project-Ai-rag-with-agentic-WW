@@ -8,17 +8,17 @@ import {vector} from "@electric-sql/pglite-pgvector";
 import {pg_trgm} from "@electric-sql/pglite/contrib/pg_trgm";
 import {pgcrypto} from "@electric-sql/pglite/contrib/pgcrypto";
 import type {PoolClient} from "pg";
-import {consoleAuthPlugin} from "../src/http/console-auth.routes.js";
-import {consoleDocumentTransformPlugin} from "../src/http/console-document-transform.routes.js";
-import {createDocumentTransformRepository} from "../src/repositories/console-document-transform.repository.js";
-import {createConsoleCatalogReader} from "../src/repositories/console-catalog.repository.js";
-import {createConsoleAliasRepository} from "../src/repositories/console-aliases.repository.js";
-import {registerEmbeddingModel} from "../src/repositories/embedding-backfill.repository.js";
-import type {EmbeddingProfile} from "../src/embeddings/embedding.types.js";
-import {csrfToken,sessionHash} from "../src/services/console-credentials.js";
-import {sha256,type DemoProductDocument} from "../src/services/demo-product-document.js";
-import {embeddingConfigurationHash} from "../src/config/embedding.config.js";
-import {TOOL_AJV_OPTIONS} from "../src/validation/tool-search.validation.js";
+import {consoleAuthPlugin} from "../console-api/src/http/console-auth.routes.js";
+import {consoleDocumentTransformPlugin} from "../console-api/src/http/console-document-transform.routes.js";
+import {createDocumentTransformRepository} from "../console-api/src/repositories/console-document-transform.repository.js";
+import {createConsoleCatalogReader} from "../console-api/src/repositories/console-catalog.repository.js";
+import {createConsoleAliasRepository} from "../console-api/src/repositories/console-aliases.repository.js";
+import {registerEmbeddingModel} from "../shared/src/repositories/embedding-backfill.repository.js";
+import type {EmbeddingProfile} from "../shared/src/embeddings/embedding.types.js";
+import {csrfToken,sessionHash} from "../console-api/src/services/console-credentials.js";
+import {sha256,type DemoProductDocument} from "../console-api/src/services/demo-product-document.js";
+import {embeddingConfigurationHash} from "../shared/src/config/embedding.config.js";
+import {TOOL_AJV_OPTIONS} from "../shared/src/validation/tool-search.validation.js";
 
 test("Console Transform reviews documents and administrator aliases stay scoped and audited",async t=>{
   const bootstrap=new PGlite();

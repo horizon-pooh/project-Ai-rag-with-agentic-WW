@@ -8,7 +8,7 @@
 
 ```bash
 HOST=127.0.0.1 PORT=3000 DATA_SOURCE=mock SEARCH_API_ENABLED=false \
-  node --import tsx src/server.ts
+  node --import tsx search-api/src/server.ts
 ```
 
 จาก `Search-System/` เปิดอีก terminal สำหรับ frontend:

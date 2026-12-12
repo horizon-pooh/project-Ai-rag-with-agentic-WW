@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import type { ClientBase } from "pg";
-import { applyMigrations, inspectMigrations } from "../src/database/migrations.js";
+import { applyMigrations, inspectMigrations } from "../shared/src/database/migrations.js";
 
 test("PostgreSQL 18 isolated fixture: migration runner, source checksums, RLS and rollback", async t => {
   const db = new PGlite();

@@ -4,7 +4,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {test} from "node:test";
 import {applyConsoleContainerApiEnvironment,loadConsoleContainerEnvironment,validateConsoleContainerEnvironment}
-  from "../src/deployment/console-container-config.js";
+  from "../console-api/src/deployment/console-container-config.js";
 
 const api={
   CONSOLE_ORIGIN:"http://127.0.0.1:3190",
@@ -60,6 +60,18 @@ test("mounted Console API config erases inherited settings and fixes the local b
   applyConsoleContainerApiEnvironment(validateConsoleContainerEnvironment(api,"api"),environment);
   assert.deepEqual(environment,{...api,HOME:"fixture",HOST:"127.0.0.1",PORT:"3190",NODE_ENV:"development",DATA_SOURCE:"postgres",
     CONSOLE_DATABASE_ENABLED:"true",CONSOLE_WEB_ENABLED:"true",SEARCH_API_ENABLED:"true"});
+});
+
+test("split Console backend serves only on loopback with the existing browser origin",()=>{
+  const origin="http://100.116.20.59:3190";
+  const vpn={...api,CONSOLE_ORIGIN:origin,CONSOLE_TAILSCALE_HTTP_ENABLED:"true"};
+  const config=validateConsoleContainerEnvironment(vpn,"api",true);
+  assert.equal(config.HOST,"127.0.0.1");
+  assert.equal(config.PORT,"3191");
+  assert.equal(config.CONSOLE_ORIGIN,origin);
+  assert.equal(config.CONSOLE_WEB_ENABLED,"false");
+  assert.equal(config.CONSOLE_LOCAL_PROXY_ENABLED,"true");
+  assert.throws(()=>validateConsoleContainerEnvironment(api,"api",true),/requires a Tailscale origin/);
 });
 
 test("Console mount rejects files readable by others and symbolic links",{skip:process.getuid?.()===0},async()=>{

@@ -1,0 +1,42 @@
+name: search-system
+
+services:
+  api:
+    image: ${SEARCH_API_IMAGE:?Set the Search API image}
+    pull_policy: "${SEARCH_API_PULL_POLICY:-missing}"
+    build:
+      context: .
+      target: search-api
+    network_mode: host
+    restart: "no"
+    user: "${SEARCH_API_UID:?Set config owner UID}:${SEARCH_API_GID:?Set config owner GID}"
+    environment:
+      NODE_ENV: production
+      SEARCH_SERVER_CONFIG: /run/search-config/api.json
+    volumes:
+      - type: bind
+        source: ${SEARCH_API_CONFIG:?Set absolute path to external private api.json}
+        target: /run/search-config/api.json
+        read_only: true
+        bind:
+          create_host_path: false
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 25s
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - --input-type=module
+        - -e
+        - "const r = await fetch('http://100.116.20.59:3100/health', {signal: AbortSignal.timeout(3000), redirect: 'error'}); if (!r.ok || (await r.json()).service !== 'search-system') process.exitCode = 1;"
+      interval: 30s
+      timeout: 5s
+      start_period: 90s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

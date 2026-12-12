@@ -3,11 +3,11 @@ import {randomUUID} from "node:crypto";
 import {Writable} from "node:stream";
 import {setTimeout as delay} from "node:timers/promises";
 import {test} from "node:test";
-import {buildApp,type AppOptions} from "../src/app.js";
-import {writeStreamFrame} from "../src/http/console-telemetry-stream.js";
-import {createTelemetryStream} from "../src/runtime/telemetry-stream.js";
-import {createSearchTrace} from "../src/runtime/search-trace.js";
-import type {SearchTelemetryEvent} from "../src/runtime/search-telemetry.js";
+import {buildApp,type AppOptions} from "../shared/src/app.js";
+import {writeStreamFrame} from "../console-api/src/http/console-telemetry-stream.js";
+import {createTelemetryStream} from "../shared/src/runtime/telemetry-stream.js";
+import {createSearchTrace} from "../shared/src/runtime/search-trace.js";
+import type {SearchTelemetryEvent} from "../shared/src/runtime/search-telemetry.js";
 
 const prefix="/admin/api/v1",origin="http://127.0.0.1:3000",token="t".repeat(43);
 const cookie="search_console_dev="+"s".repeat(43);

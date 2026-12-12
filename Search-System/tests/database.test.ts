@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readDatabaseConfig, readDataSource, databasePoolOptions } from "../src/config/database.config.js";
-import { assertSearchIdentity, createSearchDatabase, databaseErrorCode, type DatabaseIdentity } from "../src/database/postgres.js";
-import { buildApp } from "../src/app.js";
+import { readDatabaseConfig, readDataSource, databasePoolOptions } from "../shared/src/config/database.config.js";
+import { assertSearchIdentity, createSearchDatabase, databaseErrorCode, type DatabaseIdentity } from "../shared/src/database/postgres.js";
+import { buildApp } from "../shared/src/app.js";
 
 const values = (): NodeJS.ProcessEnv => ({
   DATA_SOURCE: "postgres", SEARCH_DATABASE_URL: "postgresql://search_api@127.0.0.1:15432/supabase_db_product",

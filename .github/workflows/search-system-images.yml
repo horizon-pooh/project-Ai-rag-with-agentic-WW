@@ -46,8 +46,12 @@ jobs:
     strategy:
       matrix:
         include:
-          - target: runtime
+          - target: search-api
             package: search-system
+          - target: console-api
+            package: search-console-api
+          - target: console-frontend
+            package: search-console-frontend
           - target: console-migration
             package: search-console-migration
     steps:

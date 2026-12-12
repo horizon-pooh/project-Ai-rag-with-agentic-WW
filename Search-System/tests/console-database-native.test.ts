@@ -9,23 +9,23 @@ import {join,resolve} from "node:path";
 import {test} from "node:test";
 import {promisify} from "node:util";
 import {Client} from "pg";
-import {readConsoleDatabaseConfig,readConsoleMigrationConfig,readConsoleWorkerDatabaseConfig} from "../src/config/console-database.config.js";
-import {checkConsoleIdentity,createConsoleDatabase} from "../src/database/console-postgres.js";
-import {migrateConsoleUp,planConsoleMigrations} from "../src/database/migrations.js";
-import {buildApp} from "../src/app.js";
-import {csrfToken,sessionHash} from "../src/services/console-credentials.js";
-import {createWorkerJobs} from "../src/repositories/console-jobs.repository.js";
-import {acknowledgeWorkerConfiguration} from "../src/repositories/console-configuration.repository.js";
-import {runConsoleWorker,verifyJob} from "../src/runtime/console-job-worker.js";
-import {createSearchDatabase} from "../src/database/postgres.js";
-import {createPostgresCatalogRepository} from "../src/repositories/postgres-catalog.repository.js";
+import {readConsoleDatabaseConfig,readConsoleMigrationConfig,readConsoleWorkerDatabaseConfig} from "../console-api/src/config/console-database.config.js";
+import {checkConsoleIdentity,createConsoleDatabase} from "../shared/src/database/console-postgres.js";
+import {migrateConsoleUp,planConsoleMigrations} from "../shared/src/database/migrations.js";
+import {buildApp} from "../shared/src/app.js";
+import {csrfToken,sessionHash} from "../console-api/src/services/console-credentials.js";
+import {createWorkerJobs} from "../console-api/src/repositories/console-jobs.repository.js";
+import {acknowledgeWorkerConfiguration} from "../console-api/src/repositories/console-configuration.repository.js";
+import {runConsoleWorker,verifyJob} from "../console-api/src/runtime/console-job-worker.js";
+import {createSearchDatabase} from "../shared/src/database/postgres.js";
+import {createPostgresCatalogRepository} from "../shared/src/repositories/postgres-catalog.repository.js";
 import {setTimeout as delay} from "node:timers/promises";
 import {randomUUID} from "node:crypto";
-import {createSearchTelemetryWriter} from "../src/repositories/search-telemetry.repository.js";
-import {createConsoleTelemetryReader} from "../src/repositories/console-telemetry.repository.js";
-import type {SearchTelemetryEvent} from "../src/runtime/search-telemetry.js";
-import {createDemoCatalogWriter,createProjectDocumentWorker} from "../src/config/demo-catalog-writer.config.js";
-import {AliasConflict,createConsoleAliasRepository} from "../src/repositories/console-aliases.repository.js";
+import {createSearchTelemetryWriter} from "../shared/src/repositories/search-telemetry.repository.js";
+import {createConsoleTelemetryReader} from "../console-api/src/repositories/console-telemetry.repository.js";
+import type {SearchTelemetryEvent} from "../shared/src/runtime/search-telemetry.js";
+import {createDemoCatalogWriter,createProjectDocumentWorker} from "../console-api/src/config/demo-catalog-writer.config.js";
+import {AliasConflict,createConsoleAliasRepository} from "../console-api/src/repositories/console-aliases.repository.js";
 
 const exec=promisify(execFile);
 const native=process.env.CONSOLE_DB_TEST_NATIVE==="1";
@@ -132,7 +132,7 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
         for(const name of migrationNames)await copyFile(join(directory,`${name}.sql`),join(cwd,"migrations-console",`${name}.sql`));
         await writeFile(join(cwd,".env"),
           Object.entries(vars).map(([k,v])=>`${k}=${v}`).join("\n")+"\n",{mode:0o600});
-        const cli=resolve("src/scripts/migrate-console-database.ts");
+        const cli=resolve("console-api/src/scripts/migrate-console-database.ts");
         const run=async(action:string)=>{
           const {stdout,stderr}=await exec(process.execPath,["--import",import.meta.resolve("tsx"),cli,action],{
             cwd,env:{...process.env,CONSOLE_MIGRATION_DATABASE_URL:"postgresql://ignored@127.0.0.1/ignored",
@@ -274,7 +274,7 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
       await t.test("owner bootstraps once with a short password; Console login, expiry, logout and audit use the separate DB",async()=>{
         const adminPassphrase=password().slice(0,8),username="fixture-admin",origin="http://127.0.0.1:3000";
         const bootstrap=(name:string)=>execFileSync(process.execPath,
-          ["--import",import.meta.resolve("tsx"),resolve("src/scripts/bootstrap-console-admin.ts"),name],
+          ["--import",import.meta.resolve("tsx"),resolve("console-api/src/scripts/bootstrap-console-admin.ts"),name],
           {cwd,input:adminPassphrase+"\n",encoding:"utf8",timeout:6000,stdio:["pipe","pipe","pipe"]});
         const output=bootstrap(username);
         assert.equal(JSON.parse(output).status,"created");
@@ -1053,7 +1053,7 @@ test("native PostgreSQL: Console and catalog identities, migrations and ledgers 
         await consoleAdmin.query(`INSERT INTO search_console.admin_sessions(token_hash,user_id)
           SELECT $1,id FROM search_console.admin_users WHERE username='fixture-admin'`,[sessionHash(cookieToken)]);
         const cleanEnv={PATH:process.env.PATH};
-        const script=(name:string,...args:string[])=>["--import",import.meta.resolve("tsx"),resolve(`src/scripts/${name}.ts`),...args];
+        const script=(name:string,...args:string[])=>["--import",import.meta.resolve("tsx"),resolve(`console-api/src/scripts/${name}.ts`),...args];
         const plan=await exec(process.execPath,script("migrate-console-database","plan"),{
           cwd,env:{...cleanEnv,CONSOLE_MIGRATION_CONFIG_FILE:paths.migration},timeout:6_000,
         });

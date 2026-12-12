@@ -9,12 +9,12 @@ import {setTimeout as delay} from "node:timers/promises";
 import {promisify} from "node:util";
 import Fastify from "fastify";
 import {Client,type PoolClient} from "pg";
-import {buildApp} from "../../src/app.js";
-import {embeddingConfigurationHash,readEmbeddingConfiguration} from "../../src/config/embedding.config.js";
-import {applyMigrations,migrateConsoleUp} from "../../src/database/migrations.js";
-import {applyConsoleContainerApiEnvironment} from "../../src/deployment/console-container-config.js";
-import {registerEmbeddingModel} from "../../src/repositories/embedding-backfill.repository.js";
-import {hashAdminPassword} from "../../src/services/console-credentials.js";
+import {buildApp} from "../../shared/src/app.js";
+import {embeddingConfigurationHash,readEmbeddingConfiguration} from "../../shared/src/config/embedding.config.js";
+import {applyMigrations,migrateConsoleUp} from "../../shared/src/database/migrations.js";
+import {applyConsoleContainerApiEnvironment} from "../../console-api/src/deployment/console-container-config.js";
+import {registerEmbeddingModel} from "../../shared/src/repositories/embedding-backfill.repository.js";
+import {hashAdminPassword} from "../../console-api/src/services/console-credentials.js";
 
 const exec=promisify(execFile);
 const origin="http://127.0.0.1:3192";
@@ -39,7 +39,7 @@ async function freePort() {
 }
 
 function startWorker() {
-  worker=spawn(process.execPath,["--import",import.meta.resolve("tsx"),resolve("src/scripts/run-console-worker.ts")],{
+  worker=spawn(process.execPath,["--import",import.meta.resolve("tsx"),resolve("console-api/src/scripts/run-console-worker.ts")],{
     cwd:fixtureTemp,
     env:{PATH:process.env.PATH,CONSOLE_WORKER_CONFIG_FILE:join(fixtureTemp,"worker.json")},
     stdio:["ignore","inherit","inherit"],

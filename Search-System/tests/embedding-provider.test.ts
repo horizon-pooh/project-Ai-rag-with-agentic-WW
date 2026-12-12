@@ -4,9 +4,9 @@ import {mkdtemp,writeFile,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join,resolve} from "node:path";
 import {execFileSync} from "node:child_process";
-import {createLlamaEmbeddingProvider,type EmbeddingRuntime} from "../src/embeddings/llama-embedding.provider.js";
-import {EmbeddingError,type EmbeddingProfile,type EmbeddingBounds} from "../src/embeddings/embedding.types.js";
-import {DEFAULT_EMBEDDING_BOUNDS,embeddingConfigurationHash,readEmbeddingConfiguration} from "../src/config/embedding.config.js";
+import {createLlamaEmbeddingProvider,type EmbeddingRuntime} from "../shared/src/embeddings/llama-embedding.provider.js";
+import {EmbeddingError,type EmbeddingProfile,type EmbeddingBounds} from "../shared/src/embeddings/embedding.types.js";
+import {DEFAULT_EMBEDDING_BOUNDS,embeddingConfigurationHash,readEmbeddingConfiguration} from "../shared/src/config/embedding.config.js";
 
 const profile=():EmbeddingProfile=>({provider:"llama_cpp",model:"test/embedding-fixture",dimensions:3,distanceMetric:"cosine",version:"fixture-v1",pooling:"last",normalization:"server_l2",contextTokens:2048,runtimeVersion:"fixture-build",artifact:"fixture.gguf",
  query:{prefix:""},document:{prefix:""}});
@@ -178,7 +178,7 @@ test("changing model, dimensions, task, prefix or version changes configuration 
 
 test("CLI dry-run needs no credential, database or paid request",async()=>{
  const directory=await mkdtemp(join(tmpdir(),"embedding-check-"));
- const run=(...args:string[])=>execFileSync(process.execPath,["--import",import.meta.resolve("tsx"),resolve("src/scripts/check-embedding-provider.ts"),...args],{cwd:directory,encoding:"utf8"});
+ const run=(...args:string[])=>execFileSync(process.execPath,["--import",import.meta.resolve("tsx"),resolve("shared/src/scripts/check-embedding-provider.ts"),...args],{cwd:directory,encoding:"utf8"});
  try {
   const missing=JSON.parse(run());assert.equal(missing.status,"embedding_not_configured");assert.equal(missing.provider_calls,0);
   await writeFile(join(directory,".env"),Object.entries({...environment(),LLAMA_EMBEDDING_API_KEY:""}).map(([k,v])=>k+"="+v).join("\n"));

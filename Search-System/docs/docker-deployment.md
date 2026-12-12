@@ -105,8 +105,11 @@ export SEARCH_COMPOSE_ENV="$HOME/search-tool/config/docker-stack-$task_revision.
 
 ```bash
 dc() { bash deploy/compose.sh "$@"; }
+embedding_dc() { bash deploy/compose.sh --embedding "$@"; }
 dc config --quiet
+embedding_dc config --quiet
 dc build --pull
+embedding_dc build --pull
 ```
 
 Build API และ embedding ขณะของเดิมยังรันได้ การ compile Vulkan ใช้ CPU/RAM และอาจใช้เวลาหลายนาที จัดทรัพยากรกับโหลดจริงก่อน ไม่สรุปว่า build ผ่านจนคำสั่งจบโดยไม่มี error
@@ -115,8 +118,8 @@ Build API และ embedding ขณะของเดิมยังรัน�
 
 ```bash
 dc run --rm --no-deps --entrypoint node api --version
-dc run --rm --no-deps embedding --check
-dc run --rm --no-deps --entrypoint node api dist/scripts/check-server-startup.js
+embedding_dc run --rm --no-deps embedding --check
+dc run --rm --no-deps --entrypoint node api dist/search-api/src/scripts/check-server-startup.js
 ```
 
 ต้องได้ Node 24, `embedding_container_ready` และ `server_startup_ready` ตามลำดับ `--check` ตรวจ SHA/runtime และ `--list-devices` แต่ไม่โหลดโมเดลหรือเปิดพอร์ต จึงไม่เปิดโมเดลซ้อนของเดิม หาก toolkit/Vulkan ใช้งานไม่ได้ให้หยุดขั้นตอน โดยคง systemd embedding เดิมไว้
@@ -151,11 +154,12 @@ sudo ss -ltnp '( sport = :8081 or sport = :3100 )'
 ทั้งสองพอร์ตต้องว่าง ถ้ายังมี listener ให้ตรวจผู้ครอบครอง ไม่ kill โดยเดา จากนั้น:
 
 ```bash
-dc up -d --no-build --wait --wait-timeout 300 embedding
-dc run --rm --no-deps --entrypoint node api dist/scripts/check-server-startup.js
+embedding_dc up -d --no-build --wait --wait-timeout 300 embedding
+dc run --rm --no-deps --entrypoint node api dist/search-api/src/scripts/check-server-startup.js
 dc up -d --no-build --wait --wait-timeout 300 api
 dc ps
-dc logs --tail 50 embedding api
+embedding_dc logs --tail 50 embedding
+dc logs --tail 50 api
 curl --noproxy '*' --fail --max-time 5 http://100.116.20.59:3100/health
 ```
 
@@ -187,21 +191,26 @@ systemctl --user reset-failed search-embedding.service 2>/dev/null || true
 จาก `Search-System` ของ release นี้ หรือใช้พาธเต็มถึง `deploy/compose.sh` หลังเข้า SSH ใหม่:
 
 ```bash
-bash deploy/compose.sh up -d --no-build --wait --wait-timeout 300  # เปิดทั้งคู่
+bash deploy/compose.sh --embedding up -d --no-build --wait --wait-timeout 300
+bash deploy/compose.sh up -d --no-build --wait --wait-timeout 300
+bash deploy/compose.sh --embedding ps
 bash deploy/compose.sh ps
-bash deploy/compose.sh logs --tail 50 -f api embedding
-bash deploy/compose.sh stop                                    # ปิดทั้งคู่
+bash deploy/compose.sh --embedding logs --tail 50 -f embedding
+bash deploy/compose.sh logs --tail 50 -f api
+bash deploy/compose.sh stop
+bash deploy/compose.sh --embedding stop
 bash deploy/compose.sh restart api                             # restart เฉพาะ API
 ```
 
-หลัง reboot ให้ Tailscale/ฐานพร้อม แล้วเปิดทั้งคู่เอง API จะรอโมเดล healthy ก่อน ห้ามเปิด wrapper API-only เดิมพร้อมกับ stack ใหม่นอกขั้นตอน rollback หาก replace config/model bind mount ด้วย inode ใหม่ให้ recreate container หลังวางแผนเปลี่ยน config ไม่ใช้ restart อย่างเดียว
+หลัง reboot ให้ Tailscale/ฐานพร้อม แล้วเริ่ม Embedding ให้ healthy ก่อนเริ่ม Search API ห้ามเปิด wrapper API-only เดิมพร้อมกับ stack ใหม่นอกขั้นตอน rollback หาก replace config/model bind mount ด้วย inode ใหม่ให้ recreate container หลังวางแผนเปลี่ยน config ไม่ใช้ restart อย่างเดียว
 
 ## 8. Rollback กลับ API-only Docker + host embedding
 
 ใช้เมื่อย้ายจาก `3b8e819` ตามขั้นตอนข้างต้น รันบน Ubuntu ใน release ใหม่:
 
 ```bash
-dc stop api embedding
+dc stop api
+embedding_dc stop embedding
 sudo ss -ltnp '( sport = :8081 or sport = :3100 )'
 ```
 

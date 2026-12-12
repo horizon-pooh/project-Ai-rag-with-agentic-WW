@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {createQueryEmbeddingCache,type QueryCacheIdentity} from "../src/embeddings/query-embedding-cache.js";
-import {DEFAULT_QUERY_CACHE_CONFIG,readQueryCacheConfig,type QueryCacheConfig} from "../src/config/query-cache.config.js";
-import {embeddingConfigurationHash} from "../src/config/embedding.config.js";
-import {EmbeddingError,type EmbeddingProfile,type EmbeddingResult} from "../src/embeddings/embedding.types.js";
-import type {QueryEmbeddingProvider} from "../src/services/category-semantic.service.js";
+import {createQueryEmbeddingCache,type QueryCacheIdentity} from "../shared/src/embeddings/query-embedding-cache.js";
+import {DEFAULT_QUERY_CACHE_CONFIG,readQueryCacheConfig,type QueryCacheConfig} from "../shared/src/config/query-cache.config.js";
+import {embeddingConfigurationHash} from "../shared/src/config/embedding.config.js";
+import {EmbeddingError,type EmbeddingProfile,type EmbeddingResult} from "../shared/src/embeddings/embedding.types.js";
+import type {QueryEmbeddingProvider} from "../shared/src/services/category-semantic.service.js";
 const profile=():EmbeddingProfile=>({provider:"llama_cpp",model:"fixture-local",dimensions:3,distanceMetric:"cosine",version:"fixture-v1",pooling:"last",normalization:"server_l2",contextTokens:2048,runtimeVersion:"fixture-build",artifact:"fixture.gguf",query:{prefix:""},document:{prefix:""}});
 const identity=(patch:Partial<QueryCacheIdentity>={}):QueryCacheIdentity=>{const p=profile();return {modelId:"EM0001",profile:p,configurationHash:embeddingConfigurationHash(p),artifactSha256:"b".repeat(64),baseUrl:"http://127.0.0.1:18081/v1",...patch};};
 const result=(i=identity()):EmbeddingResult=>({provider:"llama_cpp",model:i.profile.model,dimensions:i.profile.dimensions,configurationHash:i.configurationHash,purpose:"query",vectors:[[1,0,0]],usage:{promptTokens:4,totalTokens:4},attempts:1,tokenCounts:[4]});

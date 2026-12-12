@@ -10,11 +10,11 @@ import {setTimeout as delay} from "node:timers/promises";
 import {promisify} from "node:util";
 import {test} from "node:test";
 import {Client,Pool} from "pg";
-import {buildApp} from "../src/app.js";
-import {databasePoolOptions} from "../src/config/database.config.js";
-import {readCatalogTransaction} from "../src/database/catalog-transaction.js";
-import {createSearchDeadline} from "../src/runtime/search-deadline.js";
-import {validateToolSearchResponse} from "../src/validation/tool-search.validation.js";
+import {buildApp} from "../shared/src/app.js";
+import {databasePoolOptions} from "../shared/src/config/database.config.js";
+import {readCatalogTransaction} from "../shared/src/database/catalog-transaction.js";
+import {createSearchDeadline} from "../shared/src/runtime/search-deadline.js";
+import {validateToolSearchResponse} from "../shared/src/validation/tool-search.validation.js";
 
 const exec=promisify(execFile);
 const native=process.env.SEARCH_DEADLINE_TEST_NATIVE==="1";

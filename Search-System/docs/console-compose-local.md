@@ -37,7 +37,8 @@ export CONSOLE_LOCAL_MIGRATION_IMAGE="search-console-migration-local:<revision>"
 export CONSOLE_LOCAL_API_CONFIG="$HOME/search-console-local/api.json"
 export CONSOLE_LOCAL_WORKER_CONFIG="$HOME/search-console-local/worker.json"
 export CONSOLE_LOCAL_MIGRATION_CONFIG="$HOME/search-console-local/migration.json"
-dc() { docker compose -f compose.console.yaml "$@"; }
+export CONSOLE_LOCAL_PROXY_ENABLED=false CONSOLE_LOCAL_RUNTIME_TARGET=runtime
+dc() { docker compose -p search-console-local -f compose.console.yaml "$@"; }
 
 dc --profile tools config --quiet
 dc --profile tools build api migration
@@ -47,7 +48,7 @@ dc run --rm --no-deps migration
 ตรวจ `pending` ก่อน แล้วใช้ `up` เฉพาะฐาน Console ที่เตรียมไว้:
 
 ```bash
-dc run --rm --no-deps migration dist/scripts/migrate-console-database.js up
+dc run --rm --no-deps migration dist/console-api/src/scripts/migrate-console-database.js up
 dc run --rm --no-deps migration
 ```
 
@@ -57,7 +58,7 @@ dc run --rm --no-deps migration
 read -rs -p 'Initial Console password: ' console_password
 printf '\n'
 printf '%s\n' "$console_password" | dc run --rm --no-deps -T migration \
-  dist/scripts/bootstrap-console-admin.js local-admin
+  dist/console-api/src/scripts/bootstrap-console-admin.js local-admin
 unset console_password
 ```
 
@@ -69,6 +70,8 @@ curl --fail http://127.0.0.1:3190/health
 curl --fail http://127.0.0.1:3190/ready
 dc ps
 ```
+
+โหมด local ระบุ `api worker` ตอนเริ่ม เพราะใช้ Fastify เสิร์ฟหน้าเว็บเอง ส่วน service `frontend` ในไฟล์เดียวกันใช้สำหรับ deployment แบบแยกบน BPLUTONIX
 
 `/health` ตรวจว่า API ยังทำงาน; `/ready` ตรวจว่า Search พร้อม คิว worker ยืนยันโดยส่งงาน `verification` และดูสถานะ `completed` ตาม [คู่มือ Jobs API](console-jobs.md) ทดสอบการกู้คืนโดย `dc stop worker`, ส่งงานให้ค้าง `queued` แล้ว `dc up -d --no-build worker` งานเดิมต้องไปถึง `completed` โดยไม่ต้องส่งใหม่ Compose ตั้ง worker ให้กลับมาหลังออกจากโปรเซสหรือ Docker เริ่มใหม่ เว้นแต่ถูกสั่งหยุด งานแปลงเอกสารและ Embedding ที่ค้างอยู่ใช้ checkpoint ในคิวเพื่อทำต่อ
 

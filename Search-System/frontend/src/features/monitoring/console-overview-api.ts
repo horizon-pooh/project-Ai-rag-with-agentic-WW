@@ -73,7 +73,6 @@ function metrics(value:JsonObject) {
   };
 }
 
-export type OverviewStatus=ReturnType<typeof status>;
 export type OverviewMetrics=ReturnType<typeof metrics>;
 export type OverviewDependency=ReturnType<typeof dependency>;
 export function createConsoleOverviewApi(fetcher:typeof fetch=fetch) {

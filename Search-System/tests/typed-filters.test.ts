@@ -6,12 +6,12 @@ import {join,resolve} from "node:path";
 import {PGlite} from "@electric-sql/pglite";
 import {pg_trgm} from "@electric-sql/pglite/contrib/pg_trgm";
 import type {ClientBase,PoolClient} from "pg";
-import {applyMigrations} from "../src/database/migrations.js";
-import {createCategoryResolutionRepository} from "../src/repositories/category-resolution.repository.js";
-import {resolveCategoryQuery} from "../src/services/category-resolution.service.js";
-import {createTypedFilterRepository} from "../src/repositories/typed-filter.repository.js";
-import type {ToolSearchFilters} from "../src/types/tool-search.types.js";
-import type {CategoryResolution} from "../src/types/category-resolution.types.js";
+import {applyMigrations} from "../shared/src/database/migrations.js";
+import {createCategoryResolutionRepository} from "../shared/src/repositories/category-resolution.repository.js";
+import {resolveCategoryQuery} from "../shared/src/services/category-resolution.service.js";
+import {createTypedFilterRepository} from "../shared/src/repositories/typed-filter.repository.js";
+import type {ToolSearchFilters} from "../shared/src/types/tool-search.types.js";
+import type {CategoryResolution} from "../shared/src/types/category-resolution.types.js";
 
 test("typed filters in SQL preserve scope, types, diagnostics and numeric precision",async t=>{
  const db=new PGlite({extensions:{pg_trgm}});const dir=await mkdtemp(join(tmpdir(),"typed-filters-"));const sqlCalls:string[]=[];

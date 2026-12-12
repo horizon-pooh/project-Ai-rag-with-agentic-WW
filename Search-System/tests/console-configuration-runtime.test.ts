@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {setImmediate} from "node:timers/promises";
-import {manageSearchConfiguration} from "../src/runtime/console-configuration-runtime.js";
-import {createSearchRuntime} from "../src/runtime/search-runtime.js";
+import {manageSearchConfiguration} from "../console-api/src/runtime/console-configuration-runtime.js";
+import {createSearchRuntime} from "../shared/src/runtime/search-runtime.js";
 
 test("the API drains requests on their original configuration before acknowledging a rebuild",async()=>{
   const stages:string[]=[];

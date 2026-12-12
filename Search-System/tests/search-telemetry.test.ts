@@ -3,10 +3,10 @@ import {randomUUID} from "node:crypto";
 import {get} from "node:http";
 import {test} from "node:test";
 import {setImmediate as tick} from "node:timers/promises";
-import {buildApp} from "../src/app.js";
-import {createSearchTelemetry,type SearchTelemetryEvent} from "../src/runtime/search-telemetry.js";
-import type {CatalogGateway} from "../src/services/tool-api.service.js";
-import {parseToolSearchRequest} from "../src/validation/tool-search.validation.js";
+import {buildApp} from "../shared/src/app.js";
+import {createSearchTelemetry,type SearchTelemetryEvent} from "../shared/src/runtime/search-telemetry.js";
+import type {CatalogGateway} from "../shared/src/services/tool-api.service.js";
+import {parseToolSearchRequest} from "../shared/src/validation/tool-search.validation.js";
 
 const token="t".repeat(43),auth={authorization:`Bearer ${token}`};
 const event=():SearchTelemetryEvent=>({

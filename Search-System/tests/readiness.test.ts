@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import {setImmediate as tick} from "node:timers/promises";
 import {test} from "node:test";
-import {buildApp} from "../src/app.js";
-import {createDependencyProbe} from "../src/runtime/dependency-readiness.js";
-import type {DatabaseIdentity} from "../src/database/postgres.js";
-import type {ConsoleAuthStore} from "../src/repositories/console-auth.repository.js";
+import {buildApp} from "../shared/src/app.js";
+import {createDependencyProbe} from "../shared/src/runtime/dependency-readiness.js";
+import type {DatabaseIdentity} from "../shared/src/database/postgres.js";
+import type {ConsoleAuthStore} from "../console-api/src/repositories/console-auth.repository.js";
 import {readFile} from "node:fs/promises";
 
 test("dependency sampling coalesces probes, bounds stale results, and retries without a restart",async()=>{
@@ -89,11 +89,10 @@ test("authenticated Console can inspect model failures and recovery independentl
 });
 
 test("Compose and release entrypoint do not wait for the embedding service",async()=>{
-  const compose=await readFile(new URL("../compose.yaml",import.meta.url),"utf8");
-  const api=compose.split("\n  embedding:")[0]!;
-  assert.doesNotMatch(api,/depends_on|service_healthy/);
-  assert.match(api,/\/health/);
-  const startup=await readFile(new URL("../src/scripts/start-server-release.ts",import.meta.url),"utf8");
+  const compose=await readFile(new URL("../compose.search-api.yaml",import.meta.url),"utf8");
+  assert.doesNotMatch(compose,/^  embedding:|depends_on|service_healthy/m);
+  assert.match(compose,/\/health/);
+  const startup=await readFile(new URL("../search-api/src/scripts/start-server-release.ts",import.meta.url),"utf8");
   assert.match(startup,/loadServerEnvironment\(file\)/);
   assert.doesNotMatch(startup,/verifyStartup|await db\.check/);
 });

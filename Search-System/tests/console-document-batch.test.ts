@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {randomUUID} from "node:crypto";
-import {createConsoleDocumentBatchJob} from "../src/runtime/console-document-batch-job.js";
-import {documentBatchKind,type Checkpoint} from "../src/repositories/console-jobs.repository.js";
-import {projectDocumentMapping} from "../src/services/project-product-document.js";
+import {createConsoleDocumentBatchJob} from "../console-api/src/runtime/console-document-batch-job.js";
+import {documentBatchKind,type Checkpoint} from "../console-api/src/repositories/console-jobs.repository.js";
+import {projectDocumentMapping} from "../console-api/src/services/project-product-document.js";
 
 const plan={beforeFingerprint:"a".repeat(64),outputFingerprint:"b".repeat(64),items:[],mapping:projectDocumentMapping};
 const job={id:randomUUID(),kind:documentBatchKind,scope:"products" as const,attempt:1,options:null,configuration_version:null};

@@ -82,6 +82,7 @@ Commit 30–63 ด้านล่างเป็นเลขชุดงาน�
 | 66 | Full stack · 65 | เลือกจากรายการ → ตรวจตัวอย่าง → ยืนยัน · [พร้อม review](../progress/commit-66.md) | เลือกโมเดลอัตโนมัติ เขียนเวกเตอร์เฉพาะชุดที่ผ่าน dry-run และตรวจ Transform บนฐานสาธิต |
 | 67 | CI · 66 | Build runtime และ Console migration image ไป GHCR · [ผลตรวจ](../progress/commit-67.md) | ตรวจบน `feature/search-dev-console`; deploy ผ่าน Arcane แยกจากขั้น build |
 | 68 | Full stack · 67 | คิวจัดการข้อมูลและสถานะระบบค้นหาจริง · [ผลตรวจ](../progress/commit-68.md) | ทั้งสองงานรันต่อหลังปิดเว็บ; ติดตาม Request ID จาก Search และ heartbeat ของ worker; รอ deploy ผ่าน Arcane |
+| 69 | Deployment · 68 | แยกซอร์สและ image ของ Search API, Console API/worker และ frontend · [ผลตรวจ](../progress/commit-69.md) | Compose แยกสามโปรเจกต์; ตรวจ CI และ smoke test ก่อน merge |
 
 ## ตารางเทียบเลข Backend แผนเดิม
 

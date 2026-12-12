@@ -1,6 +1,5 @@
-import {useEffect,useState,type ReactNode} from "react";
-import {CircleCheck,CircleMinus,LoaderCircle,Search} from "lucide-react";
-import {observeResource,type ApiResource,type ResourceLoader} from "./api-resource.ts";
+import type {ReactNode} from "react";
+import {Search} from "lucide-react";
 import type {Locale,Translate} from "./i18n.ts";
 
 export function Brand(){
@@ -27,22 +26,4 @@ export function PageHeader({title,description,eyebrow}:{title:string;description
 
 export function Panel({title,children}:{title:string;children:ReactNode}){
   return <section className="panel"><h2>{title}</h2>{children}</section>;
-}
-
-export function useResource<T>(loader?:ResourceLoader<T>){
-  const [state,setState]=useState<ApiResource<T>>(()=>loader?{status:"loading"}:{status:"unavailable",reason:"not_connected"});
-  useEffect(()=>observeResource(loader,setState),[loader]);
-  return state;
-}
-
-export function ResourceBadge({state,t}:{state:ApiResource<unknown>;t:Translate}){
-  const Icon=state.status==="loading"?LoaderCircle:state.status==="ready"?CircleCheck:CircleMinus;
-  return <span className={`badge badge-${state.status}`}><Icon size={15} aria-hidden="true"/>{t(state.status)}</span>;
-}
-
-export function ResourceState({state,t}:{state:ApiResource<unknown>;t:Translate}){
-  return <div className="resource-state" role="status">
-    <ResourceBadge state={state} t={t}/>
-    {state.status==="unavailable" && <p>{t(state.reason==="not_connected"?"notConnected":"requestFailed")}</p>}
-  </div>;
 }

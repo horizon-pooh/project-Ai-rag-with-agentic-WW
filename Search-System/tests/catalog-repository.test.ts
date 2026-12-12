@@ -6,13 +6,13 @@ import {tmpdir} from "node:os";
 import {PGlite} from "@electric-sql/pglite";
 import {pg_trgm} from "@electric-sql/pglite/contrib/pg_trgm";
 import type {ClientBase,PoolClient} from "pg";
-import {applyMigrations} from "../src/database/migrations.js";
-import {createProductFactsRepository,decimalFact} from "../src/repositories/product-facts.repository.js";
-import {createPostgresCatalogRepository} from "../src/repositories/postgres-catalog.repository.js";
-import {mapCatalogSearchResponse} from "../src/validation/catalog-response.mapper.js";
-import {CatalogDataError,CatalogInputError,type CatalogPool} from "../src/types/catalog-read.types.js";
-import {validateToolSearchResponse} from "../src/validation/tool-search.validation.js";
-import type {ToolSearchRequest} from "../src/types/tool-search.types.js";
+import {applyMigrations} from "../shared/src/database/migrations.js";
+import {createProductFactsRepository,decimalFact} from "../shared/src/repositories/product-facts.repository.js";
+import {createPostgresCatalogRepository} from "../shared/src/repositories/postgres-catalog.repository.js";
+import {mapCatalogSearchResponse} from "../shared/src/validation/catalog-response.mapper.js";
+import {CatalogDataError,CatalogInputError,type CatalogPool} from "../shared/src/types/catalog-read.types.js";
+import {validateToolSearchResponse} from "../shared/src/validation/tool-search.validation.js";
+import type {ToolSearchRequest} from "../shared/src/types/tool-search.types.js";
 
 test("bounded PostgreSQL catalog reads and v1 mapping",async t=>{
  const db=new PGlite({extensions:{pg_trgm}}),directory=await mkdtemp(join(tmpdir(),"catalog-repository-"));

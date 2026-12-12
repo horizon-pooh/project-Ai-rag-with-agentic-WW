@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {readConsoleDatabaseConfig,readConsoleMigrationConfig} from "../src/config/console-database.config.js";
-import {createConsoleDatabase} from "../src/database/console-postgres.js";
-import {buildApp} from "../src/app.js";
+import {readConsoleDatabaseConfig,readConsoleMigrationConfig} from "../console-api/src/config/console-database.config.js";
+import {createConsoleDatabase} from "../shared/src/database/console-postgres.js";
+import {buildApp} from "../shared/src/app.js";
 
 const runtime=()=>({
   CONSOLE_DATABASE_ENABLED:"true",

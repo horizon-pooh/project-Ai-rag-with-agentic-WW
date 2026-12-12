@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {readFile} from "node:fs/promises";
-import {evaluateSuite,parseEvaluationSuite,rankingMetrics,scoreCase,suiteHash,type EvaluationSuite,type EvaluationCase} from "../src/evaluation/search-evaluation.js";
+import {evaluateSuite,parseEvaluationSuite,rankingMetrics,scoreCase,suiteHash,type EvaluationSuite,type EvaluationCase} from "../search-api/src/evaluation/search-evaluation.js";
 const response=JSON.parse(await readFile(new URL("../docs/examples/tool-search-v1/strict-response.json",import.meta.url),"utf8"));
 const good=():EvaluationCase=>({id:"A",tags:["test"],split:"development",request:{query:"ทีวี"},expected:{status:"ok"}});
 const suite=():EvaluationSuite=>({version:1,id:"test",target:"fixture",corpus_id:"fixture-v1",label_source:"independent labels",reviewed_by:"fixture-specification",forbidden_articles:[],cases:[good()]});

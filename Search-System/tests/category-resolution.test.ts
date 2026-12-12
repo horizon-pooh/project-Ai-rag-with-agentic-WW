@@ -6,10 +6,10 @@ import { join,resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
 import type { ClientBase,PoolClient } from "pg";
-import { applyMigrations } from "../src/database/migrations.js";
-import { createCategoryResolutionRepository } from "../src/repositories/category-resolution.repository.js";
-import { resolveCategoryQuery,splitCategoryQuery } from "../src/services/category-resolution.service.js";
-import type { CategoryResolutionRepository } from "../src/types/category-resolution.types.js";
+import { applyMigrations } from "../shared/src/database/migrations.js";
+import { createCategoryResolutionRepository } from "../shared/src/repositories/category-resolution.repository.js";
+import { resolveCategoryQuery,splitCategoryQuery } from "../shared/src/services/category-resolution.service.js";
+import type { CategoryResolutionRepository } from "../shared/src/types/category-resolution.types.js";
 
 test("category lexical resolver, scope integrity and migration on PostgreSQL",async t=>{
   const db=new PGlite({extensions:{pg_trgm}});

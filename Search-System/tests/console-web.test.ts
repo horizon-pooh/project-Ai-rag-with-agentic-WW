@@ -3,8 +3,8 @@ import {mkdir,mkdtemp,rm,symlink,writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {test} from "node:test";
-import {buildApp} from "../src/app.js";
-import type {ConsoleAuthOptions} from "../src/http/console-auth.routes.js";
+import {buildApp} from "../shared/src/app.js";
+import type {ConsoleAuthOptions} from "../console-api/src/http/console-auth.routes.js";
 
 const consoleAuth:ConsoleAuthOptions={
   config:{origin:"http://127.0.0.1:3190",secureCookies:false},

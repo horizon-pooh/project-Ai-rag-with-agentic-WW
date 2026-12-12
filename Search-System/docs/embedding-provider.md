@@ -1,6 +1,6 @@
 # โมเดลสร้างเวกเตอร์
 
-ใช้ Qwen3-Embedding-0.6B GGUF Q8_0 ผ่าน llama.cpp บน BPLUTONIX โดยเปิด service `embedding` ใน Compose เดียวกับ API ดูขั้นตอนติดตั้ง ย้ายระบบ และ rollback ใน [คู่มือ Docker](docker-deployment.md)
+ใช้ Qwen3-Embedding-0.6B GGUF Q8_0 ผ่าน llama.cpp บน BPLUTONIX โดยเปิด service `embedding` ในโปรเจกต์ `embedding-model` แยกจาก API ดูขั้นตอนติดตั้ง ย้ายระบบ และ rollback ใน [คู่มือ Docker](docker-deployment.md)
 
 ค่าที่คงไว้: เวกเตอร์ 1,024 มิติ, context 2,048 token, pooling `last`, normalization `server_l2`, Vulkan0/GPU layers 99 และ runtime `b11753-d8d92973c` ไม่เปลี่ยนโมเดล/profile เพียงเพราะย้าย container
 
@@ -9,11 +9,11 @@
 ใน `Search-System` ของ release ที่ติดตั้งและตั้งค่า Docker แล้ว:
 
 ```bash
-bash deploy/compose.sh up -d --no-build --wait --wait-timeout 300
-bash deploy/compose.sh ps
+bash deploy/compose.sh --embedding up -d --no-build --wait --wait-timeout 300
+bash deploy/compose.sh --embedding ps
 ```
 
-โมเดลฟังเฉพาะ `127.0.0.1:8081` API ฟังเฉพาะ `100.116.20.59:3100` ไม่เปิดโมเดลซ้อนผ่าน host launcher/systemd ใช้ Compose เปิดและปิดทั้งสองบริการ ส่วน restart API ไม่จำเป็นต้อง restart โมเดล
+โมเดลฟังเฉพาะ `127.0.0.1:8081` API ฟังเฉพาะ `100.116.20.59:3100` แต่ละโปรเจกต์เปิดและปิดแยกกัน ไม่เปิดโมเดลซ้อนผ่าน host launcher/systemd
 
 ## พัฒนาจาก Mac
 

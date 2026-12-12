@@ -8,15 +8,15 @@ import {vector} from "@electric-sql/pglite-pgvector";
 import {pg_trgm} from "@electric-sql/pglite/contrib/pg_trgm";
 import {pgcrypto} from "@electric-sql/pglite/contrib/pgcrypto";
 import {Client,type ClientBase,type PoolClient} from "pg";
-import {applyMigrations} from "../src/database/migrations.js";
-import {registerEmbeddingModel} from "../src/repositories/embedding-backfill.repository.js";
-import {embeddingConfigurationHash,DEFAULT_EMBEDDING_BOUNDS} from "../src/config/embedding.config.js";
-import type {ProductHybridConfig} from "../src/config/product-hybrid.config.js";
-import {EmbeddingError,type EmbeddingProfile,type EmbeddingResult} from "../src/embeddings/embedding.types.js";
-import {createProductHybridEngine} from "../src/services/product-hybrid.service.js";
-import {createCategorySemanticEngine,type QueryEmbeddingProvider} from "../src/services/category-semantic.service.js";
-import {createPostgresCatalogRepository} from "../src/repositories/postgres-catalog.repository.js";
-import type {CatalogPool} from "../src/types/catalog-read.types.js";
+import {applyMigrations} from "../shared/src/database/migrations.js";
+import {registerEmbeddingModel} from "../shared/src/repositories/embedding-backfill.repository.js";
+import {embeddingConfigurationHash,DEFAULT_EMBEDDING_BOUNDS} from "../shared/src/config/embedding.config.js";
+import type {ProductHybridConfig} from "../shared/src/config/product-hybrid.config.js";
+import {EmbeddingError,type EmbeddingProfile,type EmbeddingResult} from "../shared/src/embeddings/embedding.types.js";
+import {createProductHybridEngine} from "../shared/src/services/product-hybrid.service.js";
+import {createCategorySemanticEngine,type QueryEmbeddingProvider} from "../shared/src/services/category-semantic.service.js";
+import {createPostgresCatalogRepository} from "../shared/src/repositories/postgres-catalog.repository.js";
+import type {CatalogPool} from "../shared/src/types/catalog-read.types.js";
 const profile:EmbeddingProfile={provider:"llama_cpp",model:"fixture-local",dimensions:3,distanceMetric:"cosine",version:"fixture-v1",pooling:"last",normalization:"server_l2",contextTokens:2048,runtimeVersion:"fixture-build",artifact:"fixture.gguf",query:{prefix:""},document:{prefix:""}};
 const hash=embeddingConfigurationHash(profile),sha="b".repeat(64);
 const config=():ProductHybridConfig=>({profile:structuredClone(profile),bounds:{...DEFAULT_EMBEDDING_BOUNDS},baseUrl:"http://127.0.0.1:18081/v1",apiKey:undefined,modelId:"EM0001",artifactSha256:sha,configurationHash:hash});
@@ -33,8 +33,8 @@ async function fixture():Promise<PGlite>{
 }
 
 import {writeFile} from "node:fs/promises";
-import {createToolApiService} from "../src/services/tool-api.service.js";
-import {parseEvaluationSuite,evaluateSuite} from "../src/evaluation/search-evaluation.js";
+import {createToolApiService} from "../shared/src/services/tool-api.service.js";
+import {parseEvaluationSuite,evaluateSuite} from "../search-api/src/evaluation/search-evaluation.js";
 test("ประเมินชุดคำค้น fixture แยกจากคะแนนโมเดลจริง",async t=>{
  const db=await fixture(),dir=await mkdtemp(join(tmpdir(),"search-evaluation-"));let connections=0;
  const client={async query(q:string|{text:string;values?:unknown[]},values?:unknown[]){const sql=typeof q==="string"?q:q.text,args=values??(typeof q==="object"?q.values:undefined);const r=args?.length?await db.query(sql,args):(await db.exec(sql)).at(-1);return {rows:r?.rows??[],rowCount:r?.affectedRows??0};}} as unknown as ClientBase;

@@ -9,12 +9,12 @@ import {pg_trgm} from "@electric-sql/pglite/contrib/pg_trgm";
 import {pgcrypto} from "@electric-sql/pglite/contrib/pgcrypto";
 import {Client} from "pg";
 import type {ClientBase,PoolClient} from "pg";
-import {applyMigrations} from "../src/database/migrations.js";
-import {inspectEmbeddingStorage} from "../src/repositories/embedding-storage.repository.js";
-import {embeddingConfigurationHash} from "../src/config/embedding.config.js";
-import type {EmbeddingProfile} from "../src/embeddings/embedding.types.js";
-import {readEmbeddingWorkerConfig,embeddingWorkerPoolOptions} from "../src/config/embedding-worker.config.js";
-import {assertEmbeddingWorkerIdentity,createEmbeddingWorkerDatabase,readEmbeddingWorkerIdentity,type EmbeddingWorkerIdentity} from "../src/database/embedding-worker.js";
+import {applyMigrations} from "../shared/src/database/migrations.js";
+import {inspectEmbeddingStorage} from "../shared/src/repositories/embedding-storage.repository.js";
+import {embeddingConfigurationHash} from "../shared/src/config/embedding.config.js";
+import type {EmbeddingProfile} from "../shared/src/embeddings/embedding.types.js";
+import {readEmbeddingWorkerConfig,embeddingWorkerPoolOptions} from "../shared/src/config/embedding-worker.config.js";
+import {assertEmbeddingWorkerIdentity,createEmbeddingWorkerDatabase,readEmbeddingWorkerIdentity,type EmbeddingWorkerIdentity} from "../shared/src/database/embedding-worker.js";
 
 const fixtureProfile:EmbeddingProfile={provider:"llama_cpp",model:"fixture-local",dimensions:3,distanceMetric:"cosine",version:"fixture-v1",pooling:"last",normalization:"server_l2",contextTokens:2048,runtimeVersion:"fixture-build",artifact:"fixture.gguf",query:{prefix:""},document:{prefix:""}};
 

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {randomUUID} from "node:crypto";
-import {buildApp} from "../src/app.js";
-import {readConsoleAuthConfig} from "../src/config/console-auth.config.js";
-import type {ConsoleAuthStore,ConsoleSession} from "../src/repositories/console-auth.repository.js";
-import {hashAdminPassword,sessionHash} from "../src/services/console-credentials.js";
+import {buildApp} from "../shared/src/app.js";
+import {readConsoleAuthConfig} from "../console-api/src/config/console-auth.config.js";
+import type {ConsoleAuthStore,ConsoleSession} from "../console-api/src/repositories/console-auth.repository.js";
+import {hashAdminPassword,sessionHash} from "../console-api/src/services/console-credentials.js";
 
 const origin="https://console.example.test",prefix="/admin/api/v1",searchToken="s".repeat(43);
 const username="fixture-admin",password="fixture-admin-long-password";

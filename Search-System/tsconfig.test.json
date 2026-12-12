@@ -1,6 +1,6 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": { "rootDir": ".", "noEmit": true },
-  "include": ["src/**/*.ts", "tests/**/*.ts"],
+  "include": ["search-api/src/**/*.ts", "console-api/src/**/*.ts", "shared/src/**/*.ts", "tests/**/*.ts"],
   "exclude": ["node_modules", "dist"]
 }

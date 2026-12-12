@@ -6,11 +6,11 @@ import {join,resolve} from "node:path";
 import {PGlite} from "@electric-sql/pglite";
 import {pg_trgm} from "@electric-sql/pglite/contrib/pg_trgm";
 import type {ClientBase,PoolClient} from "pg";
-import {applyMigrations} from "../src/database/migrations.js";
-import {parseToolSearchRequest} from "../src/validation/tool-search.validation.js";
-import {resolveCategoryFilters} from "../src/services/category-selector.service.js";
-import type {ToolSearchRequest} from "../src/types/tool-search.types.js";
-import type {KeywordSearchEnvelope} from "../src/types/keyword-search.types.js";
+import {applyMigrations} from "../shared/src/database/migrations.js";
+import {parseToolSearchRequest} from "../shared/src/validation/tool-search.validation.js";
+import {resolveCategoryFilters} from "../shared/src/services/category-selector.service.js";
+import type {ToolSearchRequest} from "../shared/src/types/tool-search.types.js";
+import type {KeywordSearchEnvelope} from "../shared/src/types/keyword-search.types.js";
 
 test("keyword SQL search: scoped facts, explained alternatives, identity and paging",async t=>{
  const db=new PGlite({extensions:{pg_trgm}});const directory=await mkdtemp(join(tmpdir(),"keyword-search-"));

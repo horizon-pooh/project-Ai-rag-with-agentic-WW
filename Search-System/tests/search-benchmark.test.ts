@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {readFile} from "node:fs/promises";
-import {latencySummary,parseBenchmarkWorkload,runSearchBenchmark,DEFAULT_BENCHMARK_OPTIONS,type BenchmarkWorkload} from "../src/performance/search-benchmark.js";
+import {latencySummary,parseBenchmarkWorkload,runSearchBenchmark,DEFAULT_BENCHMARK_OPTIONS,type BenchmarkWorkload} from "../search-api/src/performance/search-benchmark.js";
 const response=JSON.parse(await readFile(new URL("../docs/examples/tool-search-v1/strict-response.json",import.meta.url),"utf8"));
 const workload=():BenchmarkWorkload=>({version:1,id:"unit",corpus_id:"fixture",probes:[{id:"search",kind:"search",request:{query:"ทีวี"},expected_status:"ok"}]});
 const opts=(extra:Partial<typeof DEFAULT_BENCHMARK_OPTIONS>={})=>({...DEFAULT_BENCHMARK_OPTIONS,iterations:5,warmup:0,...extra});
