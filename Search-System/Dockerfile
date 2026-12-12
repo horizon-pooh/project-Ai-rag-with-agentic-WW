@@ -32,7 +32,10 @@ STOPSIGNAL SIGTERM
 CMD ["node", "deploy/docker-start.mjs"]
 
 FROM runtime-base AS console-migration
+# Migration tooling is a dev dependency and is shipped only in this image.
+COPY --from=build /app/node_modules ./node_modules
 COPY migrations-console ./migrations-console
+RUN node --input-type=module -e "await import('./dist/database/migrations.js')"
 
 FROM runtime-base AS runtime
 COPY --from=console-build /app/frontend/dist ./frontend/dist
