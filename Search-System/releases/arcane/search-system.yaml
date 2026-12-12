@@ -22,7 +22,7 @@
         ],
         "timeout": "5s"
       },
-      "image": "ghcr.io/horizon-pooh/search-system@sha256:89349c85b10722d6cf8ba0a5039918418d1c0ee93a2629a3208e2660e5e72d90",
+      "image": "ghcr.io/horizon-pooh/search-system@sha256:1e96891895fa633287e02683bb7a095d724a6040a5aa8b9c6d7bdcef94d42ae9",
       "logging": {
         "driver": "json-file",
         "options": {
@@ -52,5 +52,5 @@
       ]
     }
   },
-  "x-search-release": "faa748c1ee7889971252494741a3bd2f37820ee8"
+  "x-search-release": "ca77afefa285ffdd6ef0842e086aa74e70bfacad"
 }

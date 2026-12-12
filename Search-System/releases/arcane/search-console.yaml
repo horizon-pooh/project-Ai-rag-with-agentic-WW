@@ -26,7 +26,7 @@
         ],
         "timeout": "4s"
       },
-      "image": "ghcr.io/horizon-pooh/search-console-api@sha256:604c29306ecb90be10ce8051e8ed188986f17cb58438bdf535f011ee6e5ddef4",
+      "image": "ghcr.io/horizon-pooh/search-console-api@sha256:5619cdb5271d0bb2f24d481c41ceb8017398e3b160c0649c6c8a03f35da4bbf2",
       "logging": {
         "driver": "json-file",
         "options": {
@@ -62,7 +62,7 @@
       "environment": {
         "CONSOLE_FRONTEND_HOST": "${CONSOLE_FRONTEND_HOST:-}"
       },
-      "image": "ghcr.io/horizon-pooh/search-console-frontend@sha256:7bd928629b129970199559504fb15f122fbbc1de9260b41ee012d68beb69f4a3",
+      "image": "ghcr.io/horizon-pooh/search-console-frontend@sha256:3a7d4db50ae25e4c92eb2fb64fba2c12774299f5bfc15cff21cf9fa874d92192",
       "network_mode": "host",
       "pull_policy": "missing",
       "read_only": true,
@@ -89,7 +89,7 @@
       "environment": {
         "CONSOLE_MIGRATION_CONFIG_FILE": "/run/search-console/migration.json"
       },
-      "image": "ghcr.io/horizon-pooh/search-console-migration@sha256:6899362de558a5380ab244cac283876e1ef1251a1ac3ec98bb2cad5fe44aec86",
+      "image": "ghcr.io/horizon-pooh/search-console-migration@sha256:a3b1690e2138536ade51c1dd3301b65cc982a729aeba30ef8f03f1ff707724c9",
       "logging": {
         "driver": "json-file",
         "options": {
@@ -132,7 +132,7 @@
       "environment": {
         "CONSOLE_WORKER_CONFIG_FILE": "/run/search-console/worker.json"
       },
-      "image": "ghcr.io/horizon-pooh/search-console-api@sha256:604c29306ecb90be10ce8051e8ed188986f17cb58438bdf535f011ee6e5ddef4",
+      "image": "ghcr.io/horizon-pooh/search-console-api@sha256:5619cdb5271d0bb2f24d481c41ceb8017398e3b160c0649c6c8a03f35da4bbf2",
       "logging": {
         "driver": "json-file",
         "options": {
@@ -183,5 +183,5 @@
     "stop_grace_period": "30s",
     "user": "${CONSOLE_LOCAL_UID:?Set the non-root config owner UID}:${CONSOLE_LOCAL_GID:?Set the config owner GID}"
   },
-  "x-search-release": "faa748c1ee7889971252494741a3bd2f37820ee8"
+  "x-search-release": "ca77afefa285ffdd6ef0842e086aa74e70bfacad"
 }
