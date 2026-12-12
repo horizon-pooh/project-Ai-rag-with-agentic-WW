@@ -1,0 +1,56 @@
+{
+  "name": "search-system",
+  "services": {
+    "api": {
+      "cap_drop": [
+        "ALL"
+      ],
+      "environment": {
+        "NODE_ENV": "production",
+        "SEARCH_SERVER_CONFIG": "/run/search-config/api.json"
+      },
+      "healthcheck": {
+        "interval": "30s",
+        "retries": 3,
+        "start_period": "90s",
+        "test": [
+          "CMD",
+          "node",
+          "--input-type=module",
+          "-e",
+          "const r = await fetch('http://100.116.20.59:3100/health', {signal: AbortSignal.timeout(3000), redirect: 'error'}); if (!r.ok || (await r.json()).service !== 'search-system') process.exitCode = 1;"
+        ],
+        "timeout": "5s"
+      },
+      "image": "ghcr.io/horizon-pooh/search-system@sha256:89349c85b10722d6cf8ba0a5039918418d1c0ee93a2629a3208e2660e5e72d90",
+      "logging": {
+        "driver": "json-file",
+        "options": {
+          "max-file": "3",
+          "max-size": "10m"
+        }
+      },
+      "network_mode": "host",
+      "pull_policy": "missing",
+      "read_only": true,
+      "restart": "no",
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "stop_grace_period": "25s",
+      "user": "${SEARCH_API_UID:?Set config owner UID}:${SEARCH_API_GID:?Set config owner GID}",
+      "volumes": [
+        {
+          "bind": {
+            "create_host_path": false
+          },
+          "read_only": true,
+          "source": "${SEARCH_API_CONFIG:?Set absolute path to external private api.json}",
+          "target": "/run/search-config/api.json",
+          "type": "bind"
+        }
+      ]
+    }
+  },
+  "x-search-release": "faa748c1ee7889971252494741a3bd2f37820ee8"
+}

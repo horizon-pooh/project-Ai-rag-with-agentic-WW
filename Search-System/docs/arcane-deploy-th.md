@@ -1,6 +1,19 @@
 # อัปเดต Search-System บน BPLUTONIX ด้วย GitHub Actions และ Arcane
 
-`feature/search-dev-console` เป็น branch สำหรับทดสอบและ build ในรอบนี้ เมื่อ push ไฟล์ `Search-System/` หรือ workflow, GitHub Actions จะทดสอบแล้ว publish image ไป GHCR โดยใช้ commit SHA เต็ม ไม่มีขั้นตอนสั่ง deploy จาก GitHub Actions
+## อัปเดตอัตโนมัติจาก `main`
+
+เมื่อโค้ด Search ขึ้น `main` และผ่าน CI ครบทุก image งาน `release` จะ commit Compose ที่อ้าง image digest ลง `main` ใน `Search-System/releases/arcane/` เท่านั้น Arcane ดึงจาก `main` เอง จึงไม่ต้องเปิด Arcane ให้ GitHub เข้าถึงผ่านอินเทอร์เน็ต
+
+| โปรเจกต์ใน Arcane | Compose File Path |
+|---|---|
+| `search-system` | `Search-System/releases/arcane/search-system.yaml` |
+| `search-console` | `Search-System/releases/arcane/search-console.yaml` |
+
+ใช้ Pull, เปิด Auto Sync, เลือก Redeploy After Sync เป็น **When running** และปิด Sync Files เพราะ Compose ชุดนี้ใช้อิมเมจ GHCR อย่างเดียว คงค่า UID/GID, พาธ JSON และ IP ของเครื่องใน Arcane ตามเดิม ไฟล์ที่ CI สร้างไม่มีรหัสผ่านหรือพาธเครื่องจริง `embedding-model` ยังเป็นโปรเจกต์แยกซึ่งไม่ถูกอัปเดตตาม `main`
+
+ถ้า migration เปลี่ยน CI จะไม่เลื่อนรุ่นบน Arcane: ตรวจและลง migration ตามขั้นตอนด้านล่างก่อน แล้วกด Run workflow บน `main` พร้อมเลือก `migrations_applied` การรัน workflow นี้ไม่แก้ schema เอง
+
+ขั้นตอนที่เหลือใช้สำหรับทดสอบหรือย้อนรุ่นด้วยตนเอง สาขา `feature/search-dev-console` ยังทดสอบและ publish image ตาม SHA ได้ แต่ไม่เลื่อนรุ่นบน BPLUTONIX
 
 ## 1. ทดสอบการดึง image ก่อนเปลี่ยนคอนเทนเนอร์
 
