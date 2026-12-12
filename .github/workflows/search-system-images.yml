@@ -35,6 +35,31 @@ jobs:
       - run: npm --prefix frontend test
       - run: npm run build:console
       - run: npm run test:docker
+      - name: Smoke test Console frontend image
+        run: |
+          set -euo pipefail
+          image=search-console-frontend:ci
+          address=100.116.20.59
+          base="http://$address:3190"
+          docker build --target console-frontend --tag "$image" .
+          sudo ip addr add "$address/32" dev lo
+          container=
+          cleanup() {
+            if [ -n "$container" ]; then docker rm -f "$container" >/dev/null; fi
+            sudo ip addr del "$address/32" dev lo
+          }
+          trap cleanup EXIT
+          container=$(docker run -d --network host --read-only --tmpfs /tmp \
+            --cap-drop ALL -e "CONSOLE_FRONTEND_HOST=$address" "$image")
+          page=$(mktemp)
+          curl --noproxy '*' --retry 5 --retry-connrefused --retry-delay 1 \
+            --max-time 5 --fail --silent --show-error "$base/console/" -o "$page"
+          asset=$(grep -oE '/console/assets/[A-Za-z0-9_-]+\.js' "$page" | head -n 1)
+          curl --noproxy '*' --fail --silent --show-error "$base$asset" -o /dev/null
+          curl --noproxy '*' --fail --silent --show-error -H 'Accept: text/html' \
+            "$base/console/overview" | cmp - "$page"
+          test "$(curl --noproxy '*' --silent -o /dev/null -w '%{http_code}' \
+            -H 'Accept: text/html' "$base/console/assets/missing-12345678.js")" = 404
 
   publish:
     needs: verify
